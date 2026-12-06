@@ -8,11 +8,15 @@ Status: Gates 0-7 are implemented as a constraint system. The follow-up work
 below upgrades bootstrap implementations into production-grade geometry,
 field, and manufacturing outputs without changing the receipt order.
 
-Current production blocker: Gate 0 body trust on real Afflec data. The
-production-style MediaPipe path emits artifacts, but measurement refinement
-still pushes final shape betas outside the plausible range and the skull
-residual remains above the conservative threshold. Treat Gate 6/7 geometry work
-as diagnostic or synthetic until a promoted carrier exists.
+Reconciled 2026-12-06: the Gate 0 authority boundary and v2 body lineage are
+implemented. The Afflec failure values below are historical motivating evidence;
+current-policy curated/smoke validation is still required. Cotangent basis,
+materialized operator-tree backend replay, physical closure and adaptive receipts
+also exist. Use `docs/roadmap/index.md` for current implementation status and
+`docs/physical_rom_to_suit_closure.md` /
+`docs/adaptive_suit_deployment_closure.md` for the post-manufacturing chain.
+The upgrade steps below retain historical requirements rather than asserting
+that every listed implementation is absent.
 
 ## Receipt Chain
 
@@ -61,13 +65,17 @@ body receipts are expected to remain non-promoted unless later fit diagnostics
 prove otherwise. `--require-high-trust-detector` can be used to fail hard if
 the detector path falls back to a coarse source.
 
-Current Afflec fixture status: a bounded MediaPipe Gate 0 run completes and
+Historical Afflec fixture status (before the authority boundary): a bounded MediaPipe Gate 0 run completes and
 emits artifacts, so the earlier no-receipt run is not a receipt-chain failure.
 The emitted receipt remains diagnostic-only: raw MediaPipe regression is
 plausible (`beta_max_abs=1.95`, high detector trust), but measurement refinement
 pushes final betas to `max_abs=11.84` and the skull residual remains marginally
-above the Gate 0 threshold (`0.3602 > 0.35`). The next production blocker is
-measurement-refinement calibration, not detector wiring.
+above the Gate 0 threshold (`0.3602 > 0.35`). This motivated the refinement-authority work. The
+implemented authority boundary makes refinement a bounded, image-anchored
+candidate and issues a
+separate `promote`/`abstain`/`reject` receipt before any refined body becomes
+canonical. A refinement abstention may leave the raw body eligible for an
+independent body guard; it is not permission to use the refined result.
 
 Inspectable outputs for a fully promoted run are:
 
@@ -86,7 +94,7 @@ The expected first blocker on real Afflec data is Gate 0. If
 `body_carrier_receipt.json` has `promotion: 0`, the chain stops. That is correct
 behavior: the skull/head plausibility threshold is conservative by design.
 
-## Implementation Upgrade Steps
+## Historical Implementation Upgrade Requirements
 
 ### Step 1 - Afflec Receipted Demo Runner
 
