@@ -30,19 +30,21 @@ def _mesh(path: Path, seam_report: Path | None) -> dict:
             "artifact_sha256": hashlib.sha256(raw).hexdigest(),
             "vertices": vertices.tolist(),
             "faces": faces.tolist(),
-            "seam_edges": [],
+            "seam_entries": [],
             "seam_report_sha256": None,
         }
     if seam_report is not None:
         raw_report = seam_report.read_bytes()
         report = json.loads(raw_report)
         result["seam_report_sha256"] = hashlib.sha256(raw_report).hexdigest()
-        for panel in report["panels"].values():
-            for entry in panel["edges"]:
+        for panel_id, panel in report["panels"].items():
+            for ordinal, entry in enumerate(panel["edges"]):
                 edge = entry["edge"] if isinstance(entry, dict) else entry
                 if len(edge) != 2 or any(type(v) is not int for v in edge):
                     raise ValueError("invalid seam edge")
-                result["seam_edges"].append(edge)
+                result["seam_entries"].append(
+                    {"panel": panel_id, "ordinal": ordinal, "edge": edge}
+                )
     return result
 
 
@@ -55,13 +57,17 @@ def run(
     b_seams: Path | None = None,
     max_pair_checks: int = 250_000_000,
     timeout: float = 90.0,
+    shape_only: bool = False,
 ) -> None:
     if not 0 < timeout <= 90 or not 0 < max_pair_checks <= 250_000_000:
         raise ValueError("invalid execution bound")
+    mesh_a = _mesh(a, a_seams)
+    mesh_b = _mesh(b, b_seams)
     request = json.dumps(
         {
-            "a": _mesh(a, a_seams),
-            "b": _mesh(b, b_seams),
+            "a": mesh_a,
+            "b": mesh_b,
+            "shape_only": shape_only,
             "max_pair_checks": max_pair_checks,
         },
         separators=(",", ":"),
@@ -76,6 +82,9 @@ def run(
         or type(result.get("promotion")) is not int
         or result["promotion"] != 0
         or result.get("input_sha256") != hashlib.sha256(request).hexdigest()
+        or result.get("a_sha256") != mesh_a["artifact_sha256"]
+        or result.get("b_sha256") != mesh_b["artifact_sha256"]
+        or result.get("shape_only") is not shape_only
     ):
         raise ValueError("native output does not match diagnostic request")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -100,6 +109,7 @@ def main() -> None:
     parser.add_argument("--native", default="slr-smii-transport")
     parser.add_argument("--max-pair-checks", type=int, default=250_000_000)
     parser.add_argument("--timeout", type=float, default=90.0)
+    parser.add_argument("--shape-only", action="store_true")
     args = parser.parse_args()
     run(
         args.a,
@@ -110,6 +120,7 @@ def main() -> None:
         args.b_seams,
         args.max_pair_checks,
         args.timeout,
+        args.shape_only,
     )
 
 
