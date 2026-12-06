@@ -20,6 +20,13 @@ from .fit_from_images import save_regression_mesh as _legacy_save_regression_mes
 
 
 def _save_checkpoint(path: Path, vertices: np.ndarray, faces: np.ndarray) -> Path:
+    vertices = np.asarray(vertices)
+    faces = np.asarray(faces)
+    if (not np.issubdtype(faces.dtype, np.number) or not np.isfinite(faces).all()
+            or not np.equal(faces, np.floor(faces)).all()
+            or np.any(faces < np.iinfo(np.int32).min)
+            or np.any(faces > np.iinfo(np.int32).max)):
+        raise ValueError("Cannot serialize nonintegral or out-of-range face indices.")
     path.parent.mkdir(parents=True, exist_ok=True)
     np.savez(
         path,
