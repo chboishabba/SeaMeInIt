@@ -482,7 +482,7 @@ def _stream_diagonal_costs(
 
     coordinate_indices = [idx for idx, w in enumerate(weights) if float(w) != 0.0]
 
-    for sample in samples:
+    for ordinal, sample in enumerate(samples):
         layout.validate_pose(sample.parameters)
         if not np.isfinite(sample.weight) or sample.weight < 0:
             raise ValueError(f"Invalid sample weight: {sample.pose_id}")
@@ -549,6 +549,8 @@ def _stream_diagonal_costs(
             except Exception as exc:
                 raise ValueError(f"Pose legality evaluation failed: {sample.pose_id}") from exc
 
+        meta["source_ordinal"] = ordinal
+        meta["chain_factor"] = chain_factor
         weighted_field = chain_factor * q
         costs += float(sample.weight) * weighted_field
         if not np.isfinite(costs).all():
@@ -577,6 +579,7 @@ def _stream_diagonal_costs(
                         "displacement_max_norm": float(np.max(np.linalg.norm(disp, axis=1))),
                     },
                     "metadata": dict(meta),
+                    "pose_parameters": _json_safe(sample.parameters),
                 }
             )
 
@@ -882,6 +885,7 @@ def _save_coeff_samples(
     for entry in sampled_fields:
         field = np.asarray(entry["field"], dtype=float).reshape(-1)
         coeffs = projector.encode(field)
+        residual = field - projector.project(coeffs)
         samples_payload.append(
             {
                 "pose_id": str(entry["pose_id"]),
@@ -889,6 +893,9 @@ def _save_coeff_samples(
                 "coeffs": {"seam_sensitivity": coeffs.tolist()},
                 "observations": _json_safe(entry.get("observations")),
                 "metadata": _json_safe(entry.get("metadata") or {}),
+                "pose_parameters": _json_safe(entry.get("pose_parameters")),
+                "projection_residual_linf": float(np.max(np.abs(residual))),
+                "projection_residual_l2": float(np.linalg.norm(residual)),
             }
         )
 
@@ -903,6 +910,7 @@ def _save_coeff_samples(
             "body_path": str(body_path),
             "body_hash": body_hash,
             "params_path": str(params_path),
+            "params_hash": _sha256_path(params_path),
             "weights_hash": weights_hash,
             "source_vertex_count": int(source_vertex_count),
             "target_vertex_count": int(target_vertex_count),
@@ -910,7 +918,9 @@ def _save_coeff_samples(
             "mapping": dict(mapping_info),
             "git_commit": git_commit,
             "sweep_path": str(sweep_path) if sweep_path else None,
+            "sweep_hash": _sha256_path(sweep_path) if sweep_path else None,
             "schedule_path": str(schedule_path) if schedule_path else None,
+            "schedule_hash": _sha256_path(schedule_path) if schedule_path else None,
         },
         "samples": samples_payload,
     }
@@ -1469,6 +1479,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                     "weight": entry["weight"],
                     "field": remapped_field,
                     "metadata": entry.get("metadata"),
+                    "observations": entry.get("observations"),
+                    "pose_parameters": entry.get("pose_parameters"),
                 }
             )
         _save_coeff_samples(
