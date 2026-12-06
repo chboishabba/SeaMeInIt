@@ -1,5 +1,10 @@
 ## Unreleased
 
+- Added selectable PDA kernel/MDL presets, search traces and SVG/optional PNG
+  objective diagnostics; reject invalid weights and non-finite witness noise.
+- Corrected merge-move no-op reporting and covered presets, invalid weights,
+  undirected merge changes and deterministic SVG output with regression tests.
+
 - Bound ROM sampler verification to 60 seconds and report timeout failures.
 - Run ROM CI on all PRs, fetch full history, fail on diff errors, and skip the
   PR-only protected-path comparison for manual runs.

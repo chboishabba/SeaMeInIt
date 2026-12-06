@@ -10,7 +10,7 @@ import numpy as np
 from smii.rom.constraints import ConstraintRegistry
 from smii.rom.seam_costs import SeamCostField
 from smii.seams.fabric_kernels import FabricAssignment, FabricProfile, fabric_penalty, rotate_grain
-from smii.seams.kernels import EdgeKernel, KernelWeights
+from smii.seams.kernels import EdgeKernel, KernelWeights, validate_kernel_weights
 from smii.seams.mdl import MDLPrior, mdl_cost
 from smii.seams.moves import merge_panels, reroute_edge, shorten_seam, split_panel
 from smii.seams.solver import PanelSolution, SeamSolution
@@ -75,10 +75,18 @@ def _symmetry_penalty(
 def _apply_rotation_limit(rotation_deg: float, profile: FabricProfile | None) -> float:
     if profile is None or profile.constraints.max_grain_rotation_deg is None:
         return rotation_deg
-    return float(np.clip(rotation_deg, -profile.constraints.max_grain_rotation_deg, profile.constraints.max_grain_rotation_deg))
+    return float(
+        np.clip(
+            rotation_deg,
+            -profile.constraints.max_grain_rotation_deg,
+            profile.constraints.max_grain_rotation_deg,
+        )
+    )
 
 
-def _fabric_profile_for(fabric_id: str | None, catalog: Mapping[str, FabricProfile] | None) -> FabricProfile | None:
+def _fabric_profile_for(
+    fabric_id: str | None, catalog: Mapping[str, FabricProfile] | None
+) -> FabricProfile | None:
     if fabric_id is None or catalog is None:
         return None
     return catalog.get(fabric_id)
@@ -102,7 +110,9 @@ def _edge_cost_with_fabric(
     )
     fabric_cost = weights.fabric * kernel.fabric_misalignment
     if fabric_profile is not None and fabric_grain is not None and vertices is not None:
-        rotated_grain = rotate_grain(fabric_grain, _apply_rotation_limit(grain_rotation_deg, fabric_profile))
+        rotated_grain = rotate_grain(
+            fabric_grain, _apply_rotation_limit(grain_rotation_deg, fabric_profile)
+        )
         a, b = edge
         if max(a, b) < len(vertices):
             edge_vec = np.asarray(vertices[b] - vertices[a], dtype=float)
@@ -174,7 +184,9 @@ def _select_spanning_edges(
                 if degrees.get(a, 0) >= max_branch_degree or degrees.get(b, 0) >= max_branch_degree:
                     continue
             base = float(edge_costs.get(edge, edge_costs.get((edge[1], edge[0]), 0.0)))
-            branch_term = float(branch_penalty_weight) * float(degrees.get(a, 0) + degrees.get(b, 0))
+            branch_term = float(branch_penalty_weight) * float(
+                degrees.get(a, 0) + degrees.get(b, 0)
+            )
             key = (base + branch_term, edge)
             if best_key is None or key < best_key:
                 best_idx = idx
@@ -222,7 +234,9 @@ def _panel_solution_from_edges(
     if len(components) > 1:
         connectivity_penalty = 1000.0 * float(len(components) - 1)
 
-    vertex_term = float(np.nansum(np.asarray(vertex_costs, dtype=float)[list(panel_vertices)])) * float(vertex_weight)
+    vertex_term = float(
+        np.nansum(np.asarray(vertex_costs, dtype=float)[list(panel_vertices)])
+    ) * float(vertex_weight)
     symmetry_term = _symmetry_penalty(selected_edges, constraints, symmetry_penalty_weight)
     degree_penalty = 0.0
     if max_branch_degree is not None and max_branch_degree >= 0:
@@ -366,7 +380,8 @@ def _witness_stable(
 ) -> bool:
     default_fabric_id = next(iter(fabric_catalog.keys()), None) if fabric_catalog else None
     fabric_assignments = {
-        name: FabricAssignment(panel.fabric_id, panel.grain_rotation_deg) for name, panel in solution.panel_solutions.items()
+        name: FabricAssignment(panel.fabric_id, panel.grain_rotation_deg)
+        for name, panel in solution.panel_solutions.items()
     }
     for factor in (1.0 + noise, 1.0 - noise):
         scaled_weights = KernelWeights(
@@ -451,6 +466,7 @@ def solve_seams_pda(
     fabric_grain: np.ndarray | None = None,
     panel_fabrics: Mapping[str, str] | None = None,
     grain_rotation_step: float = 10.0,
+    debug_out: MutableMapping[str, object] | None = None,
 ) -> SeamSolution:
     """PDA seam solver that optimizes ROM kernels under MDL prior."""
 
@@ -458,10 +474,19 @@ def solve_seams_pda(
         raise ImportError("suit.seam_generator.SeamGraph is required to run the PDA solver.")
     if budget < 0:
         raise ValueError("budget must be non-negative")
+    validate_kernel_weights(weights)
+    if not np.isfinite(witness_noise) or witness_noise < 0.0:
+        raise ValueError("witness_noise must be finite and non-negative")
+
+    debug_trace: list[dict[str, object]] = []
+    candidates_evaluated = 0
+    candidates_stable = 0
 
     default_fabric_id = next(iter(fabric_catalog.keys()), None) if fabric_catalog else None
     fabric_grain_arr = np.asarray(fabric_grain, dtype=float) if fabric_grain is not None else None
-    fabric_assignments = {name: FabricAssignment(fabric_id, 0.0) for name, fabric_id in (panel_fabrics or {}).items()}
+    fabric_assignments = {
+        name: FabricAssignment(fabric_id, 0.0) for name, fabric_id in (panel_fabrics or {}).items()
+    }
     panel_edges = {panel.name: _edges_for_panel(panel, kernels) for panel in seam_graph.panels}
 
     current_panels = _initial_solution(
@@ -494,7 +519,9 @@ def solve_seams_pda(
             "iterations": 0,
             "symmetry_penalty": symmetry_penalty_weight,
             "vertex_weight": vertex_weight,
-            "max_branch_degree": float(max_branch_degree) if max_branch_degree is not None else -1.0,
+            "max_branch_degree": float(max_branch_degree)
+            if max_branch_degree is not None
+            else -1.0,
             "branch_penalty_weight": float(branch_penalty_weight),
             "witness_noise": witness_noise,
             **mdl_breakdown,
@@ -526,15 +553,29 @@ def solve_seams_pda(
             proposals = _panel_proposals(panel_solution, panel_edge_list, edge_costs_current)
             best_candidate = None
             best_cost = current_solution.total_cost
-            best_metadata: MutableMapping[str, float] = {}
+            best_metadata: Mapping[str, object] = {}
 
-            def _evaluate_candidate(candidate_panel: PanelSolution, description: str, candidate_metadata: Mapping[str, float]) -> None:
-                nonlocal best_candidate, best_cost, best_metadata
+            def _evaluate_candidate(
+                candidate_panel: PanelSolution,
+                description: str,
+                candidate_metadata: Mapping[str, object],
+            ) -> None:
+                nonlocal \
+                    best_candidate, \
+                    best_cost, \
+                    best_metadata, \
+                    candidates_evaluated, \
+                    candidates_stable
+                candidates_evaluated += 1
                 candidate_panels = dict(current_solution.panel_solutions)
                 candidate_panels[panel.name] = candidate_panel
                 candidate_data = _data_cost_from_panels(candidate_panels)
-                temp_solution = SeamSolution("pda", candidate_panels, candidate_data, (), current_solution.metadata)
-                candidate_mdl, candidate_mdl_breakdown = mdl_cost(temp_solution, mdl_prior, vertices=vertices)
+                temp_solution = SeamSolution(
+                    "pda", candidate_panels, candidate_data, (), current_solution.metadata
+                )
+                candidate_mdl, candidate_mdl_breakdown = mdl_cost(
+                    temp_solution, mdl_prior, vertices=vertices
+                )
                 candidate_total = candidate_data + candidate_mdl
                 candidate_solution = SeamSolution(
                     solver="pda",
@@ -549,26 +590,30 @@ def solve_seams_pda(
                         **candidate_metadata,
                     },
                 )
-                if candidate_total < best_cost and _witness_stable(
-                    candidate_solution,
-                    seam_graph,
-                    kernels,
-                    cost_field,
-                    constraints,
-                    mdl_prior,
-                    vertices,
-                    fabric_catalog=fabric_catalog,
-                    fabric_grain=fabric_grain_arr,
-                    weights=weights,
-                    vertex_weight=vertex_weight,
-                    symmetry_penalty_weight=symmetry_penalty_weight,
-                    max_branch_degree=max_branch_degree,
-                    branch_penalty_weight=branch_penalty_weight,
-                    noise=witness_noise,
-                ):
-                    best_candidate = candidate_solution
-                    best_cost = candidate_total
-                    best_metadata = candidate_solution.metadata
+                stable = False
+                if candidate_total < best_cost:
+                    stable = _witness_stable(
+                        candidate_solution,
+                        seam_graph,
+                        kernels,
+                        cost_field,
+                        constraints,
+                        mdl_prior,
+                        vertices,
+                        fabric_catalog=fabric_catalog,
+                        fabric_grain=fabric_grain_arr,
+                        weights=weights,
+                        vertex_weight=vertex_weight,
+                        symmetry_penalty_weight=symmetry_penalty_weight,
+                        max_branch_degree=max_branch_degree,
+                        branch_penalty_weight=branch_penalty_weight,
+                        noise=witness_noise,
+                    )
+                    if stable:
+                        candidates_stable += 1
+                        best_candidate = candidate_solution
+                        best_cost = candidate_total
+                        best_metadata = candidate_solution.metadata
 
             for candidate_edges, description, changed in proposals:
                 if not changed:
@@ -614,12 +659,20 @@ def solve_seams_pda(
                         fabric_costs=alt_fabric_costs,
                         fabric_assignment=assignment,
                     )
-                    _evaluate_candidate(candidate_panel, f"switch_fabric:{fabric_id}", {"fabric_id": fabric_id})
+                    _evaluate_candidate(
+                        candidate_panel, f"switch_fabric:{fabric_id}", {"fabric_id": fabric_id}
+                    )
 
                 if current_assignment.fabric_id is not None:
                     rotation_targets = (
-                        _apply_rotation_limit(current_assignment.grain_rotation_deg + grain_rotation_step, fabric_profile),
-                        _apply_rotation_limit(current_assignment.grain_rotation_deg - grain_rotation_step, fabric_profile),
+                        _apply_rotation_limit(
+                            current_assignment.grain_rotation_deg + grain_rotation_step,
+                            fabric_profile,
+                        ),
+                        _apply_rotation_limit(
+                            current_assignment.grain_rotation_deg - grain_rotation_step,
+                            fabric_profile,
+                        ),
                     )
                     for target_rotation in rotation_targets:
                         if target_rotation == current_assignment.grain_rotation_deg:
@@ -646,9 +699,25 @@ def solve_seams_pda(
                             fabric_costs=rot_fabric_costs,
                             fabric_assignment=assignment,
                         )
-                        _evaluate_candidate(candidate_panel, "rotate_grain", {"grain_rotation_deg": target_rotation})
+                        _evaluate_candidate(
+                            candidate_panel, "rotate_grain", {"grain_rotation_deg": target_rotation}
+                        )
 
             if best_candidate is not None:
+                previous_cost = float(current_solution.total_cost)
+                accepted_description = (
+                    str(best_candidate.warnings[-1]) if best_candidate.warnings else "accepted"
+                )
+                debug_trace.append(
+                    {
+                        "iteration": int(iteration + 1),
+                        "panel": str(panel.name),
+                        "move": accepted_description,
+                        "before_cost": previous_cost,
+                        "after_cost": float(best_cost),
+                        "improvement": previous_cost - float(best_cost),
+                    }
+                )
                 current_solution = SeamSolution(
                     solver=best_candidate.solver,
                     panel_solutions=best_candidate.panel_solutions,
@@ -665,8 +734,25 @@ def solve_seams_pda(
 
     # Final MDL recalc for reporting consistency
     final_data = _data_cost_from_panels(current_solution.panel_solutions)
-    temp_final = SeamSolution("pda", current_solution.panel_solutions, final_data, (), current_solution.metadata)
+    temp_final = SeamSolution(
+        "pda", current_solution.panel_solutions, final_data, (), current_solution.metadata
+    )
     final_mdl, final_breakdown = mdl_cost(temp_final, mdl_prior, vertices=vertices)
+    if debug_out is not None:
+        debug_out.clear()
+        debug_out.update(
+            {
+                "budget": int(budget),
+                "iterations_completed": int(current_solution.metadata.get("iterations", 0.0)),
+                "candidates_evaluated": int(candidates_evaluated),
+                "stable_improving_candidates": int(candidates_stable),
+                "accepted_move_count": int(len(debug_trace)),
+                "accepted_moves": debug_trace,
+                "final_data_cost": float(final_data),
+                "final_mdl_cost": float(final_mdl),
+                "final_total_cost": float(final_data + final_mdl),
+            }
+        )
     return SeamSolution(
         solver=current_solution.solver,
         panel_solutions=current_solution.panel_solutions,

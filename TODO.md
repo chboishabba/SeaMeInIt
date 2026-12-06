@@ -452,5 +452,7 @@ lane evidence remains retained.
   - Diagnostics: per-panel rationale (fabric vs ROM), overlays showing fabric regimes + seams, stability under ROM and grain jitter; add task/fabric-aware example driver `examples/task_fabric_seam_demo.py`.
   - Add loop-mode panel controls (`min_panels`, `max_panels`) and chart-complexity regularization to prevent over-fragmented seam sets.
 
+- Validate PDA balanced/ROM/manufacturing presets on measured production inputs
+  before treating their relative objective preferences as calibrated policy.
 - ROM runtime verification: check imports and bounded sampler startup after
   dependency changes; package availability does not establish measured ROM fields.
