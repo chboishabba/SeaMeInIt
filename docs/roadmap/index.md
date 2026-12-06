@@ -1,6 +1,6 @@
 # SeaMeInIt Roadmap Index
 
-Status date: 2026-06-04
+Status reconciled: 2026-12-06 (implementation inventory; not a new physical validation run)
 
 This is the canonical roadmap entrypoint. Older roadmap notes remain useful as
 lane history, but priority decisions should start here.
@@ -20,12 +20,27 @@ BodyCarrierReceipt
   -> MetricCorrectionReceipt
   -> PanelUnwrapReceipt
   -> ManufacturingReceipt
+  -> FinishedSeamReceipt
+  -> AssemblyReceipt
+  -> WearFitReceipt
+  -> PhysicalROMValidationReceipt
+  -> AdaptiveModuleReceipt
+  -> ControllerSafetyReceipt
+  -> SuitDeploymentReceipt
 ```
 
-The current production blocker is not the receipt order itself. Real Afflec
-promotion is blocked at Gate 0 because the MediaPipe body-fit path emits
-artifacts but measurement refinement pushes final shape betas outside the
-plausible range and the skull residual remains above the conservative gate.
+Gate 0 image-anchored refinement and BodyCarrierReceipt v2 are implemented in
+`smii.pipelines.refinement_authority`, `authorized_image_fit`,
+`authorized_mesh_export`, and `smii.meshing.body_carrier_receipt_v2`.
+The earlier unanchored Afflec failure is the motivating regression, not a claim
+that the authority boundary is still absent. Fresh curated P3 and smoke evidence
+under the current policy remains necessary before claiming body-trust closure.
+
+The post-pattern physical and adaptive receipts, emitters, schemas, and DAG
+readers also exist. See `docs/physical_rom_to_suit_closure.md` and
+`docs/adaptive_suit_deployment_closure.md`. Their existence does not certify a
+fabricated suit: assembly, measured wear/ROM residuals, hardware/controller tests,
+and a separate external deployment review remain evidence obligations.
 
 ## Priority Order
 
@@ -33,8 +48,9 @@ plausible range and the skull residual remains above the conservative gate.
 
 Status: first patch landed. `dev` and `test` extras now exist, `requirements-dev`
 points at those extras, and generated `exports/*` are ignored while the tracked
-test fixture remains visible. The sibling venv still needs Ruff installed before
-the Ruff gate can run.
+test fixture remains visible. Ruff is available in the sibling venv. `.github/workflows/quality.yml`
+defines the local/CI lint and test gate; repository-wide formatting debt must be
+reported separately from lint success.
 
 Before deeper production work, keep the documented local gates unambiguous:
 
@@ -59,24 +75,31 @@ different grants and restrictions.
 
 ### P1 - Promote Gate 0 Body Trust
 
-Make the Afflec body carrier promote for the production-style path, or document
-the exact remaining non-promotion reason:
+The candidate-authority boundary below is implemented. Validate its current
+policy on the curated and smoke lanes; preserve these invariants:
 
-- add explicit reference-set quality warnings for low view diversity and
-  long-lens/same-perspective risk,
-- tune or constrain measurement refinement,
-- keep export-stage mesh checkpoints,
-- finish skull/head plausibility gates,
-- add an acceptance test for the known Gate 0 non-promotion case.
+- normalize and hash the effective measurement model actually consumed by the
+  solver; remove duplicated authority and honor its configured scale rule,
+- constrain measurement refinement around image-derived betas with a declared
+  beta domain, prior, anchor, and recomputed residuals,
+- emit a hash-linked refinement policy/receipt with `promote`, `abstain`, or
+  `reject`; a solver candidate has no authority to replace the canonical body,
+- add `BodyCarrierReceipt` v2 lineage: canonical source, selected pre-repair
+  checkpoint, repaired export, and refinement-receipt hash,
+- separate monotone diagnostic severity from refinement and body authorization:
+  warnings remain visible but do not automatically veto every body decision,
+- freeze a smoke abstention/non-promotion test and a curated-P3 promotion test
+  under the new policy.
 
 Reference policy and P3 handoff: `docs/roadmap/gate0_reference_and_p3_handoff.md`.
 
 ### P1 - Strengthen Receipt Consumption
 
-The emitters enforce many local rules, but consumers still trust loaded receipts
-too easily. Add machine-readable receipt schemas or equivalent strict validators
-and make the DAG reader verify hash/provenance chains, not only promotion
-integers.
+`smii.orchestrator.receipt_verification.verify_receipt_dag` now supplies a
+separate schema/provenance/semantic verification surface. Receipt schemas and
+physical/adaptive readers also exist. The remaining task is to audit and wire
+strict verification at every production consumer, including the post-pattern
+chain; availability of this API is not proof that every caller uses it.
 
 ### P1 - Freeze Solve-Domain Policy
 
@@ -89,7 +112,8 @@ lineage metrics.
 
 Once Gate 0 and receipt trust are stable:
 
-- replace the sinusoidal/QR basis with cotangent Laplace-Beltrami modes,
+- validate the implemented cotangent Laplace-Beltrami basis and real-mesh CLI
+  on promoted carriers,
 - replace synthetic ROM fields with real `sampler_real` corpus aggregation,
 - validate the new real LSCM Gate 6 backend on P3/Afflec runs and add real
   ABF/ARAP behavior,
@@ -105,6 +129,34 @@ Continue the panel layer work after the upstream gates are trustworthy:
 - test generated reports and exports for escaping, invalid markup, and path
   safety.
 
+### P2 - BT369 Macroscopic Patternization and Gate-6 Panel Winner (Completed)
+
+The BT369 macroscopic pattern partitioner and surface Dijkstra flow tracing are now fully implemented and measured under the existing Gate-6 backend competition (`bootstrap_projection`, `lscm`, `xatlas`) without loosening any gate rules:
+- **P2 Flow-Trace Winner**: `P2_BT369_000_flow_trace_shortened` achieved full Gate-6 geometric promotion (`promotion = 1`, `blockers = []`, score 255.41, distortion 0.6023, foldovers 25) alongside manufacturing admissibility (23 charts, seam ratio 10.00 <= 12.0). Hash-pinned into `outputs/demo/.../frozen_p2_winner.json` via `scripts/freeze_bt369_p2_winner.py`.
+- **P0 Local Repair**: Dual-graph BFS bisection and boundary shortening improved P0 score by 88.6% and foldovers by 89.0% (seam ratio 10.08 <= 12.0), while isolating the remaining blocker strictly to the unchanged worst-distortion baseline guard.
+- **Physical Boundary**: Software Gate-6 closure does not constitute completed physical fabrication or clinical/ergonomic wear fit authorization (`docs/physical_rom_to_suit_closure.md`).
+
+`smii.operator_basis_search.v1` only composes independently measured deltas
+against the original panel. Its depth-two candidates are unordered,
+cross-family, and non-materialized. The historical field
+`basis_exhausted_at_depth` therefore does not prove sequential operator-basis
+exhaustion.
+
+Sequential topology materialization and backend replay already exist in
+`scripts/materialize_operator_tree.py` and `scripts/evaluate_operator_tree.py`.
+The recorded bounded replay rejects the retained P0/P2 depth-two trees and
+accepts a P3 parent-surgery candidate; this is not exhaustive search or physical
+promotion. See `docs/operator_tree_backend_evaluation.md`.
+
+Complete a v2 search over materialized `PanelSearchState` transitions: ordered
+operators, recomputed residuals and admissible children after each operation,
+backend re-runs, deterministic bounded beam selection, topology/hash
+deduplication, and full lineage. Its conclusion must be bounded by the
+operator generator, backend set, policy hash, depth, beam width, and
+deduplication rule. After the search, emit a multi-label diagnosis of operator
+expressivity, serialization-backend, panelization, or physical/policy
+infeasibility before choosing a BT369-native garment serializer.
+
 ## Known Bad Cases To Track
 
 - `scripts/solve_seams.py` records solver modes that do not yet change the
@@ -115,11 +167,14 @@ Continue the panel layer work after the upstream gates are trustworthy:
   `require_body_receipt=True`.
 - Loaded promoted receipts can pass consumer checks even when producer-only
   invariants would have rejected them.
-- `exports/` is not ignored even though export commands write binary/vector
-  artifacts there.
+- `exports/*` is ignored with a tracked fixture exception; previously tracked
+  generated/binary artifacts still need a separate cleanup audit.
 
 ## Roadmap Surfaces
 
+- Physical closure: `docs/physical_rom_to_suit_closure.md`
+- Adaptive/controller/deployment closure: `docs/adaptive_suit_deployment_closure.md`
+- Materialized backend replay: `docs/operator_tree_backend_evaluation.md`
 - Production receipt chain: `docs/smii_production_roadmap.md`
 - Receipt policy: `docs/receipt_orchestrator.md`
 - Body fit and inverse/back-transfer: `docs/body_fit_and_inverse_roadmap_20260311.md`
@@ -130,3 +185,10 @@ Continue the panel layer work after the upstream gates are trustworthy:
 - Audit findings: `docs/roadmap/audit_findings_20260604.md`
 - Gate 0 reference and P3 handoff:
   `docs/roadmap/gate0_reference_and_p3_handoff.md`
+
+## P3 - Jacquard manufacturing reuse
+
+Use the DASHI source contracts described in `docs/jacquard_manufacturing_reuse.md`
+for a future weave-program/material adapter. Keep cutting-pattern authority,
+weave execution equivalence, physical material calibration, and deployment
+review separate. No loom exporter or physical textile validation is claimed.
