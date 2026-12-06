@@ -216,7 +216,21 @@ def _emit_rom_field_receipt(
     field_uniformity = _field_uniformity(peak_field)
 
     synthetic = bool(sample_meta.get("synthetic", False))
-    promotes = field_uniformity < 0.95 and (not synthetic or allow_synthetic_promotion)
+    mapping = sample_meta.get("mapping")
+    # New and historical sampler remaps must not authorize production merely
+    # because their reconstructed field is nonuniform. Other corpus providers
+    # retain their existing independent authority path.
+    mapping_ok = mapping is None or (
+        isinstance(mapping, Mapping)
+        and mapping.get("ordered_geometry_match") is True
+        and mapping.get("diagnostic_only") is False
+    )
+    if sample_meta.get("field_name") == "seam_sensitivity" and mapping is None and not synthetic:
+        mapping_ok = False
+    promotes = (
+        field_uniformity < 0.95 and mapping_ok
+        and (not synthetic or allow_synthetic_promotion)
+    )
     receipt = ROMFieldReceipt(
         basis_receipt_hash=_sha256_file(basis_receipt_path),
         samples_hash=_sha256_file(samples_path),
