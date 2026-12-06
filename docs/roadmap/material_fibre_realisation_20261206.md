@@ -131,3 +131,21 @@ both historical solve directions on calibrated comparable carriers; solve
 native physical-domain strategy A remains provisional production default.
 Then evaluate fields and panels on that same promoted carrier. No
 weakened threshold or extra receipt-only task.
+
+## Local execution evidence
+
+- Exact adapter blob 217602459edb293376d20031f908cc8d4d801487 and test
+  blob 11cd52b6a68b8be842eaded8e502506efda15352 reconstructed locally and
+  checked by git hash-object. Focused pytest: 8 passed in 0.05s.
+  This tests the adapter with mocked native subprocess, not the native
+  algorithm. No full suite or Ruff result claimed.
+- Independent local SymPy: symbolic general 2x2 Gram inversion, 343 exact
+  rational triangle residual/reversed-chart reopenings, and general symmetric
+  3x3 covariance trace and trace-square identities under a rational rotation
+  and scale all passed. This is exact reference arithmetic, not Agda or
+  Rust acceptance.
+- The actual tracked mesh experiment above ran independently using connector
+  bytes and numerical surface integration/rasterization, not the Rust binary.
+- No licensed fresh SMPL-X assets, native Rust/Agda executable, Blender,
+  or exact historical run-directory seam artifacts are available in this
+  execution environment. Keep all claims diagnostic.
