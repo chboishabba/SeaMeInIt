@@ -42,6 +42,19 @@ readers also exist. See `docs/physical_rom_to_suit_closure.md` and
 fabricated suit: assembly, measured wear/ROM residuals, hardware/controller tests,
 and a separate external deployment review remain evidence obligations.
 
+## Geometry-first material realization update (2026-12-06)
+
+See [actual morphology discrimination and whole-product frontier](material_fibre_realisation_20261206.md).
+The tracked v3240 and v9438 blobs are not equivalent up to scale or rigid
+orientation: area-normalized covariance trace ratios .363149 and .620986,
+and ~211x stored largest-span difference. The old tracked fit parameters
+are implausible. Do not register those as an admitted A/B pair or reuse
+the historical v3240 path as a promoted body. Proof source and native
+SLR barycentric/residual transport are written on dedicated draft PRs;
+SMII ingress is glue. Independent tracked-byte morphology measurements
+ran; Agda kernel, native execution, fresh licensed-body/CAD and physical
+acceptance remain distinct obligations.
+
 ## Priority Order
 
 ### P0 - Restore Reproducible Quality Gates
