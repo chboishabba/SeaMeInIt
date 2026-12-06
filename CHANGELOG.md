@@ -1,5 +1,11 @@
 ## Unreleased
 
+- Reconciled the canonical roadmap with implemented Gate 0 authority, strict
+  verification API, cotangent basis, backend replay and physical/adaptive receipt
+  chains; retained fresh numerical and physical evidence as separate obligations.
+- Corrected the stale exports-ignore claim and documented commit-pinned DASHI
+  jacquard semantics/material contracts for a future manufacturing adapter.
+
 - Documented the next Gate 0 and Gate 6 implementation boundaries:
   - clarified that reference-quality warnings and export checkpoints already
     exist; the remaining Gate 0 defect is unanchored refinement authority,

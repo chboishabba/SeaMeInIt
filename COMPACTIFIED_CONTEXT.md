@@ -420,3 +420,14 @@ Date: 2026-02-06
   diagnosis distinguishing operator expressivity, serialization backend,
   panelization, and physical/policy failure. It is distinct from the existing
   BT369 sphere-field serializer.
+
+## Roadmap and PR reconciliation (2026-12-06)
+
+Gate 0 refinement/v2 lineage, strict receipt verification API, cotangent basis,
+operator-tree backend replay, and physical/adaptive closure are implemented.
+Earlier planned-state entries are historical. Numerical/physical evidence and
+production-consumer coverage remain distinct obligations. The canonical roadmap
+now links the full chain and pins the DASHI jacquard contracts as a future
+manufacturing adapter source. Existing local garment/manufacturing edits are
+outside this reconciliation commit. SeaMeInIt integration target is main;
+DASHI uses master.

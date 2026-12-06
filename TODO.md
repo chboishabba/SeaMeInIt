@@ -4,6 +4,25 @@ Current planning entrypoint: `docs/roadmap/index.md`.
 Current audit summary: `docs/roadmap/audit_findings_20260604.md`.
 Afflec local reference-image manifest: `docs/roadmap/afflec_reference_images_20260604.md`.
 
+## Reconciled follow-up (2026-12-06)
+
+This status supersedes the older implementation-to-do wording below; historical
+lane evidence remains retained.
+
+- Validate the implemented image-anchored refinement/v2 body lineage on fresh
+  curated-P3 and smoke inputs; do not equate code availability with body trust.
+- Audit production consumers for use of `verify_receipt_dag`, extending strict
+  hash/schema/authority checks through physical and adaptive receipt chains.
+- Extend the existing materializer/backend evaluator into bounded ordered,
+  residual-conditioned search; rerun numerical gates for every new candidate.
+- Obtain fabrication, assembly, wear/ROM and module/controller measurements;
+  deployment still requires its separate external review.
+- Prototype the jacquard adapter only against the pinned contracts and explicit
+  loom/material inputs in `docs/jacquard_manufacturing_reuse.md`; validate a
+  physical coupon before treating interpreter equivalence as material evidence.
+- Retain a separate audit for tracked generated assets and repository-wide
+  formatting debt. `exports/*` is already ignored with a fixture exception.
+
 ## Active P0
 
 - Make the documented quality gates reproducible:
