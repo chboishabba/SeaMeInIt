@@ -196,14 +196,23 @@ def compute_seam_costs(
 
     i = edge_arr[:, 0]
     j = edge_arr[:, 1]
-    edge_costs = (
-        w["w_P"] * np.maximum(pressure[i], pressure[j])
-        + w["w_S"] * np.maximum(shear[i], shear[j])
-        + w["w_T"] * np.abs(tension[i] - tension[j])
-        + w["w_H"] * np.abs(thermal[i] - thermal[j])
-        + w["w_C"] * np.maximum(cooling[i], cooling[j])
-        + w["w_kappa"] * kappa
-    )
+    if set(w) != set(DEFAULT_WEIGHTS) or not np.isfinite(list(w.values())).all() or min(w.values()) < 0:
+        raise ValueError("Invalid seam cost weights.")
+    edge_terms = {
+        "pressure_peak_endpoint_max": w["w_P"] * np.maximum(pressure[i], pressure[j]),
+        "shear_peak_endpoint_max": w["w_S"] * np.maximum(shear[i], shear[j]),
+        "tension_peak_endpoint_difference": w["w_T"] * np.abs(tension[i] - tension[j]),
+        "thermal_peak_endpoint_difference": w["w_H"] * np.abs(thermal[i] - thermal[j]),
+        "cooling_peak_endpoint_max": w["w_C"] * np.maximum(cooling[i], cooling[j]),
+        "normalized_edge_length_surrogate": w["w_kappa"] * kappa,
+    }
+    edge_costs = sum(edge_terms.values())
+    required_fields = {
+        name for name, key in (("pressure", "w_P"), ("shear", "w_S"),
+                              ("tension", "w_T"), ("thermal", "w_H"), ("cooling", "w_C"))
+        if w[key] > 0
+    }
+    missing_fields = sorted(name for name in required_fields if f"{name}_peak" not in fields)
     vertex_costs = (
         w["w_P"] * pressure
         + w["w_S"] * shear
@@ -222,8 +231,13 @@ def compute_seam_costs(
         edge_costs=edge_costs,
         edges=edge_list,
         samples_used=int(rom_receipt.pose_count),
+        edge_terms=edge_terms,
         metadata={
             **{key: float(value) for key, value in w.items()},
+            "source_rom_fields_sha256": _sha256_file(rom_fields_path),
+            "source_mesh_sha256": _sha256_file(mesh_path),
+            "missing_weighted_fields": missing_fields,
+            "w_kappa_semantics": "normalized_edge_length_not_curvature",
             "finite_cost_coverage": finite_cost_coverage,
             "cost_uniformity": cost_uniformity,
         },
@@ -233,6 +247,7 @@ def compute_seam_costs(
     promotes = (
         finite_cost_coverage > coverage_threshold
         and cost_uniformity < uniformity_threshold
+        and not missing_fields
     )
     receipt = SeamCostReceipt(
         rom_field_receipt_hash=_sha256_file(rom_field_receipt_path),
