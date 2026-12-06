@@ -34,26 +34,32 @@ def main() -> int:
     env["PYTHONPATH"] = src + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
 
     command = [sys.executable, "-m", "smii.rom.sampler_real", "--help"]
-    completed = subprocess.run(
-        command,
-        cwd=root,
-        env=env,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        check=False,
-    )
-    if completed.returncode != 0:
-        failures.append(
-            "sampler entrypoint: "
-            f"exit={completed.returncode}; stderr={completed.stderr.strip()!r}"
+    sampler_help_exit: int | None = None
+    try:
+        completed = subprocess.run(
+            command,
+            cwd=root,
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=60,
         )
+    except subprocess.TimeoutExpired:
+        failures.append("sampler entrypoint: timed out after 60 seconds")
+    else:
+        sampler_help_exit = completed.returncode
+        if completed.returncode != 0:
+            failures.append(
+                "sampler entrypoint: "
+                f"exit={completed.returncode}; stderr={completed.stderr.strip()!r}"
+            )
 
     payload = {
         "python": sys.executable,
         "torch": versions.get("torch"),
         "smplx": versions.get("smplx"),
-        "sampler_help_exit": completed.returncode,
+        "sampler_help_exit": sampler_help_exit,
         "ok": not failures,
         "failures": failures,
     }

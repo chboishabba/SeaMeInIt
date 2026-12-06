@@ -60,3 +60,21 @@ def test_verify_rom_runtime_fails_on_missing_smplx(monkeypatch, capsys):
     assert payload["ok"] is False
     assert any("smplx: ModuleNotFoundError" in item for item in payload["failures"])
     assert any("sampler entrypoint" in item for item in payload["failures"])
+
+
+def test_verify_rom_runtime_reports_sampler_timeout(monkeypatch, capsys):
+    module = _load()
+    monkeypatch.setattr(
+        module.importlib, "import_module", lambda name: SimpleNamespace(__version__="test")
+    )
+
+    def stall(command, **kwargs):
+        assert kwargs["timeout"] == 60
+        raise module.subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+    monkeypatch.setattr(module.subprocess, "run", stall)
+    assert module.main() == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is False
+    assert payload["sampler_help_exit"] is None
+    assert "timed out" in payload["failures"][0]

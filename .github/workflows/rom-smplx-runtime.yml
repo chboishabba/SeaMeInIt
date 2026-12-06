@@ -3,13 +3,9 @@ name: rom-smplx-runtime
 on:
   workflow_dispatch:
   pull_request:
-    paths:
-      - 'pyproject.toml'
-      - 'requirements-dev.txt'
-      - 'tools/run_smii.sh'
-      - 'tools/verify_rom_runtime.py'
-      - 'tests/tools/test_verify_rom_runtime.py'
-      - '.github/workflows/rom-smplx-runtime.yml'
+
+permissions:
+  contents: read
 
 jobs:
   verify-rom-runtime:
@@ -17,6 +13,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -35,11 +33,13 @@ jobs:
         run: python -m pytest -q tests/tools/test_verify_rom_runtime.py
 
       - name: Reject protected ESD changes
+        if: github.event_name == 'pull_request'
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
-          git fetch origin "${BASE_REF}" --depth=1
-          if git diff --name-only "origin/${BASE_REF}...HEAD" | grep -Ei '(^|/)(dashi_digital_esd|[^/]*digital_esd[^/]*|[^/]*ESD[^/]*)'; then
+          git fetch origin "${BASE_REF}"
+          git diff --name-only "origin/${BASE_REF}...HEAD" > changed-paths.txt
+          if grep -Ei '(^|/)(dashi_digital_esd|[^/]*digital_esd[^/]*|[^/]*ESD[^/]*)' changed-paths.txt; then
             echo "protected ESD surface changed" >&2
             exit 1
           fi

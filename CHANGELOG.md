@@ -1,5 +1,9 @@
 ## Unreleased
 
+- Bound ROM sampler verification to 60 seconds and report timeout failures.
+- Run ROM CI on all PRs, fetch full history, fail on diff errors, and skip the
+  PR-only protected-path comparison for manual runs.
+
 - Extended Gate 6c parent-surgery receipts with diagnostic Pareto/profile
   metadata:
   - added per-variant improvement/regression reporting for the hard metrics
