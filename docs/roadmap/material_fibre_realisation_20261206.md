@@ -71,7 +71,7 @@ DASHI PR #1578 owns the reusable mathematics; SeaMeInIt PR #77 owns all domain i
 - Real sampler refuses nonfinite/shape-changing poses, singular deformation, unverified ordered geometry by default. Explicit nearest remains diagnostic; corresponding coefficient payloads cannot promote through the aggregate receipt writer.
 - Final governed exporter checks persisted bytes, triangle rank and oriented edge incidence; complete anatomical and global manifold/self-contact checks remain unpaid.
 - Capture consumer uncertainty implements a linearized SVD bound, not a global nonlinear capture certificate.
-- Nine exact-source material geometry tests executed (source blob 50cb276ac7849c75eab74fc778f2f706fc229932, test blob b9fac962f07822a124d5746a076ec0754656e019): 9 passed. Full SMII suite, real sampler and fresh licensed body not executed.
+- Focused local execution: 15 passed in 0.07s. Nine geometry tests and three actual NPZ diagnostic tests used exact committed source/test blobs (geometry 50cb276ac7849c75eab74fc778f2f706fc229932 / b9fac962f07822a124d5746a076ec0754656e019; diagnostic d77a39e85971e05dc90f4f75d8997fad2a01c79a / 6b6eaab2d8c72b22d4e9afd1d7e4fa91e1b16999). Three consumer uncertainty cases ran the extracted numerical function with matching source fingerprint efe323d0 and test blob 16be49bdb3d67e43f4133ef5bce4b7739727d252. No mocked external runtime. Isolated namespace package harness, not the full SMII install. Full suite, real sampler integration regressions, fresh licensed body and Agda kernel check remain unexecuted.
 
 Use current SMII environment:
 ```sh
