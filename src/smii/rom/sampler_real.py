@@ -148,6 +148,8 @@ class ParameterLayout:
         }
 
     def validate_pose(self, pose: Mapping[str, np.ndarray]) -> None:
+        if any(name not in POSE_PARAMS_ORDER for name in pose):
+            raise ValueError("A ROM pose may not alter body shape or other non-pose parameters.")
         for block in self.blocks:
             if block.name not in pose:
                 raise KeyError(f"Pose missing parameter block '{block.name}'.")
@@ -445,8 +447,8 @@ def _central_difference(
     index: int,
     step: float,
 ) -> np.ndarray:
-    plus = {name: np.array(values, copy=True) for name, values in base_pose.items()}
-    minus = {name: np.array(values, copy=True) for name, values in base_pose.items()}
+    plus = {name: np.array(values, dtype=float, copy=True).reshape(-1) for name, values in base_pose.items()}
+    minus = {name: np.array(values, dtype=float, copy=True).reshape(-1) for name, values in base_pose.items()}
     plus[block][index] += step
     minus[block][index] -= step
     v_plus = backend.evaluate(plus)
@@ -1082,7 +1084,8 @@ def _save_rom_sample_artifacts(
 
 
 def _build_seam_cost_field(
-    costs: np.ndarray, *, samples_used: int, fd_step: float
+    costs: np.ndarray, *, samples_used: int, fd_step: float,
+    mapping_info: Mapping[str, Any] | None = None,
 ) -> SeamCostField:
     return SeamCostField(
         field="rom_fd_sensitivity",
@@ -1094,6 +1097,7 @@ def _build_seam_cost_field(
             "fd_step": float(fd_step),
             "mode": "diagonal",
             "samples_used": int(samples_used),
+            **({"mapping": dict(mapping_info)} if mapping_info is not None else {}),
         },
     )
 
@@ -1349,6 +1353,12 @@ def main(argv: Sequence[str] | None = None) -> None:
             )
         )
 
+    if args.vertex_map == "error":
+        if not same_ordered_geometry(
+            backend.evaluate(neutral_pose), vertices, backend.native_faces(),
+            body_record.get("faces"), tolerance=0.0,
+        ):
+            raise ValueError("ROM carrier preflight requires matching ordered geometry or a certified material map.")
     sampled_fields: list[dict[str, Any]] = []
     costs, call_counts, pose_stats, pose_metadata, neutral_vertices = _stream_diagonal_costs(
         backend,
@@ -1483,7 +1493,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     samples_used = len(pose_stats)
     if not samples_used:
         raise ValueError("No ROM samples survived legality filtering.")
-    cost_field = _build_seam_cost_field(costs, samples_used=samples_used, fd_step=args.fd_step)
+    cost_field = _build_seam_cost_field(
+        costs, samples_used=samples_used, fd_step=args.fd_step, mapping_info=mapping_info
+    )
     save_seam_cost_field(cost_field, args.out_costs)
     _save_meta(
         args.out_meta,
