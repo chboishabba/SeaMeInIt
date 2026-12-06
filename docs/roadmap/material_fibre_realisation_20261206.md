@@ -62,44 +62,25 @@ The current governed fitting path should not authorize these data;
 fresh licensed-asset regeneration and independent image/geometry comparison
 are the required discrimination. No reuse of A as production carrier.
 
-## Proof -> native implementation -> existing glue
+## Proof -> SMII implementation -> run
 
-- Agda [PR #1578](https://github.com/chboishabba/dashi_agda/pull/1578),
-  head 318d5bfd248c89c6596aa2a6b51aceaecc8f39f0:
-  material-address and ordered seam reopening, face/side non-descent,
-  oriented tangent/normal residual involution, derivation of triangle
-  reopening and shape invariants. Source written, kernel unchecked.
-- SLR [PR #87](https://github.com/chboishabba/slr/pull/87),
-  head 68c8214c6ff87cf996f08408f9f45acf90d162e0:
-  sl-core smii_material_transport, native slr-smii-transport binary;
-  six Rust unit tests written, native build/run not executed in this
-  environment (no compiler). Barycentric acquisition plus local residual,
-  same-frame reopening, explicit same-ordered-connectivity transport,
-  shape statistics, paired NN comparison, ordered seam entries and
-  unresolved cross-face paths; no inferred anatomical registration.
-- SMII scripts/diagnose_material_transport.py: NPZ/JSON adapter only,
-  bounded subprocess and exact input hash verification. Result is
-  diagnostic-only, not a replacement for CorrespondenceReceipt authority.
+DASHI PR #1578 owns the reusable mathematics; SeaMeInIt PR #77 owns all domain implementation. SLR PR #87 is closed unmerged and superseded; no external runtime dependency.
 
-Build the SLR branch locally with the existing workspace toolchain, e.g.
-`cargo test -p sensiblaw-core smii_material_transport` and
-`cargo build --release -p sensiblaw-cli --bin slr-smii-transport`.
-Then run existing SMII environment:
+- New Agda module SeaMeInItMorphologyHyperfabricExact specializes TypedHyperfabricCore, ConsumerDescentMinimalObserverExact, MaterialFibreExact and the existing ROM tri-gates.
+- SMII material_geometry provides triangle singular values, area covariance, bounded barycentric acquisition and separate tangent/normal residual reopening.
+- Real sampler refuses nonfinite/shape-changing poses, singular deformation, unverified ordered geometry by default. Explicit nearest remains diagnostic; corresponding coefficient payloads cannot promote through the aggregate receipt writer.
+- Final governed exporter checks persisted bytes, triangle rank and oriented edge incidence; complete anatomical and global manifold/self-contact checks remain unpaid.
+- Capture consumer uncertainty implements a linearized SVD bound, not a global nonlinear capture certificate.
+- Nine exact-source material geometry tests executed (source blob 50cb276ac7849c75eab74fc778f2f706fc229932, test blob b9fac962f07822a124d5746a076ec0754656e019): 9 passed. Full SMII suite, real sampler and fresh licensed body not executed.
 
+Use current SMII environment:
 ```sh
 python scripts/diagnose_material_transport.py \
-  --native /path/to/slr/target/release/slr-smii-transport \
   --a outputs/afflec_demo/afflec_body.npz \
   --b outputs/suits/afflec_body/base_layer.npz \
   --shape-only --output outputs/material_transport/shape.json
 ```
-
-For a same-frame comparable pair, omit --shape-only; add --a-seams and
---b-seams only for reports bound to the exact meshes. No registration,
-orientation normalization, seam re-solving or cross-face surface path is
-fabricated. Use existing render_variant_orbits / render_vertex_map_orbits,
-explicit anatomical frame, and independent CAD inspection on each stage.
-No production consumer is authorized by this diagnostic.
+Omit --shape-only for bounded bidirectional candidate anchors; use seam report flags only with correctly bound inputs. No inferred anatomical correspondence.
 
 ## Whole-product frontier and next connected tranche
 
@@ -108,7 +89,7 @@ Acceptance specimen is the actual suit, not factory infrastructure.
 | Requirement | Existing constructor / implementation | Actual remaining acceptance |
 |---|---|---|
 | Provider-independent capture | BodyCarrierReceipt v2; SMPL-X bootstrap | Synchronized calibrated body, image residuals and independent morphology on fresh assets; provider adapter must preserve landmarks/atlas/uncertainty |
-| Body / ROM correspondence | MeshMorphologySeamProtocol, CoarseFineReopening; native diagnostic above | Same-source neutral and posed checkpoints; explicit units and pose; shared material atlas across remesh; actual A/B native seam paths and transported path comparison |
+| Body / ROM correspondence | MeshMorphologySeamProtocol, CoarseFineReopening; SMII diagnostic above | Same-source neutral and posed checkpoints; explicit units and pose; shared material atlas across remesh; actual A/B native seam paths and transported path comparison |
 | ROM L0-L3 | SeaMeInItROMKernelFormalism, PDA and sampler_real | Real admitted movement corpus; joint couplings; consumer-specific rather than marginal-only completeness |
 | Surface basis B0 | Cotangent basis and exact coarse/fine donor | Mass orthogonality; projection residual and consumer error bounds on accepted mesh; tensor transport and nonlinear contact remain separate |
 | Coupled material/fit | Fabric configs, metric correction, seam costs, shell/undersuit | Joint rest metric, stiffness, curvature, pretension, clearance, contact, fatigue, thermal variables; actual material calibration |
@@ -124,7 +105,7 @@ inference that a low-cost garment is certified for firefighting, diving or EVA.
 
 Next highest-return payment: use the *actual* pre/post fit checkpoints to
 locate first morphology divergence on fresh synchronized reference and
-curated P3. Reuse existing transport/ROM constructors and native module;
+curated P3. Reuse existing transport/ROM constructors and SMII geometry module;
 attach material coordinates at the generating/remeshing operation rather
 than pretending nearest surface registration provides identity. Execute
 both historical solve directions on calibrated comparable carriers; solve
@@ -132,7 +113,7 @@ native physical-domain strategy A remains provisional production default.
 Then evaluate fields and panels on that same promoted carrier. No
 weakened threshold or extra receipt-only task.
 
-## Local execution evidence
+## Historical execution evidence (superseded adapter; not current run)
 
 - Exact adapter blob 217602459edb293376d20031f908cc8d4d801487 and test
   blob 11cd52b6a68b8be842eaded8e502506efda15352 reconstructed locally and
@@ -146,6 +127,39 @@ weakened threshold or extra receipt-only task.
   Rust acceptance.
 - The actual tracked mesh experiment above ran independently using connector
   bytes and numerical surface integration/rasterization, not the Rust binary.
-- No licensed fresh SMPL-X assets, native Rust/Agda executable, Blender,
+- No licensed fresh SMPL-X assets, Agda executable, Blender,
   or exact historical run-directory seam artifacts are available in this
   execution environment. Keep all claims diagnostic.
+
+
+# SeaMeInIt morphology hyperfabric — phases and deliverables
+
+**Authority:** DASHI mathematical owners -> SMII implementation -> actual geometry and corpus runs. No SLR dependency or factory work. Original goal: inclusive, repairable scan-to-fabrication protective wearable platform; not a new proof or receipt architecture.
+
+## Controlling construction
+
+Instantiate TypedHyperfabricCore with inhabited incidence at capture, body, motion, field and garment roles. At each shared material address p, the local stalk is Sigma(p, Local(role,p)); restriction is projection onto p. GlobalSection compatibility forces all roles to agree, and transports every role-specific witness to the common address. This is a pointwise glue theorem; global atlas coverage, orientations, transition cocycles and physical embedding validity still require their own proofs. Reuse the existing typed pants interface, coarse/fine reopening, ROM kernel formalism and consumer descent owners.
+
+Goblin: observation kernel can erase a design-relevant depth coordinate. The exact finite front/side specimen proves non-descent and its repair by the missing observation. For linearized observation J and consumer Q, write J=U S V^T and decompose the candidate difference into retained V_r and unresolved V_n. If ||J delta||<=epsilon and ||delta||<=R, then
+  ||Q delta|| <= ||Q V_r S_r^-1|| epsilon + ||Q V_n|| R.
+Also ||Q delta|| <= ||Q|| R. This follows by orthogonal projection and the triangle/operator-norm inequalities; retain the unresolved term even if the reprojection residual vanishes. Camera/pose nuisance columns must be included; for nonlinear inference add a certified remainder on the admitted neighbourhood. This is a source derivation, not a checked real-analysis Agda proof.
+
+Ogre: exact integer example of opposite quarter-turns preserving segment length, while the sum (twice the average) collapses the segment. Keep embedding and demand-field representations distinct. Area-normalized surface covariance invariant under similarity and the local material residual inverse are given in the existing bridge. A finite point readback is not a proof of anatomical registration. Equal vertex counts do not establish ordered material identity.
+
+Flailing: existing ROM tri-gate meet must preserve geometry and contact obligations; the new proof inverts the meet, without letting one high score compensate for failure. Pointwise samples and time trajectories have different temporal obligations. For a reference triangle let R be the two-dimensional reference edge matrix in its orthonormal tangent frame; let P be the 3x2 matrix of posed edges. The local derivative F=P R^-1 satisfies F^T F=R^-T P^T P R^-1. Its two singular values separate rigid rotations (1,1), stretch and rank loss (zero). This is a derivation, not a global self-intersection theorem. Actual joint, contact, task and calibrated regional deformation envelopes remain required.
+
+## Phase/deliverables ledger
+
+| Phase | Proof source | Implementation | Run / terminal deliverable |
+|---|---|---|---|
+| G1 capture | exact observation non-descent; linearized bound derived | consumer uncertainty on J,Q | execute calibrated same-time views, bounded nonlinear uncertainty for actual anatomical consumers |
+| G2 body shape | local surface rank/orientation and final-byte requirement | reject nonintegral serialization, degenerate faces, duplicate and inconsistent oriented incidence; reload final bytes | inspect raw, refined, repair, export checkpoints; local skull evidence and repair attribution; Afflec route audit |
+| G3 material identity | pointwise inhabited hyperfabric compatibility and material fibre reopening | material anchors and local residuals in SMII; strict ordered geometry comparator | preserve source atlas at deformation/remesh, cross-face paths and seam sides on real comparable meshes |
+| G4 movement | exact gate inversion, embedding vs demand, trajectory distinction | real sampler rank/finite/shape-fixed guards | admitted real corpus, calibrated regional stretch, coupling, contact and dynamics; legitimate extreme pose retained |
+| G5 fields | existing three-kernel, consumer descent | block diagnostic sampler maps at field promotion | mass-weighted B0 error budgets, peaks/nonlinear consumers, tensor transport and history |
+| G6 representation | exact averaging collapse control, frame/shape invariant | shape metrics and actual bidirectional diagnostic | independently rendered and measured same-frame artifacts; establish first divergent stage |
+| G7 return | ordered material-path readback, typed gluing | barycentric candidate acquisition, no assumed inverse | actual A/B native seam solves, material atlas paths, retention and round-trip |
+| G8 suit | metric/constitutive, textile/pants gluing, BT369 donors | retain existing SMII solvers | joint garment fit/clearance, P0 distortion and P2 foldover discrimination, accessible pattern package, thermal/rigid modules |
+| G9 closure | global section theorem conditional on actual local witnesses | existing receipt chain, no new automatic authority | digital artifact accepted, fabricated suit, measured wear/ROM/thermal and independent safety validation |
+
+Proof source and test source are not proof checking or physical validation. No SLR runtime. Agda compiler not available in this session; no kernel-check claim. Runtime geometry implementation uses existing SMII NumPy stack. Strict ordered-geometry admission currently deliberately refuses nonidentical neutral/reference arrays, including legitimate remeshes or differently posed carriers, until an explicit material correspondence is available; not a claim that those carriers are intrinsically invalid. No invented physical tissue limits, no weakening of existing policy. Humanitarian under-$100 bulk target remains a design target, not achieved cost or specialist PPE certification.
