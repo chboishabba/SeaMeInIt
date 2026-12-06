@@ -538,3 +538,10 @@ dataclass defaults remain unchanged. `--pda-debug` emits search counters and
 accepted-move evidence, plus an SVG objective breakdown (PNG when available).
 Weights and witness noise must be finite and non-negative. These diagnostics
 do not promote manufacturing or physical receipts.
+
+### ROM runtime verification
+
+Install `.[rom,test]` and run `python tools/verify_rom_runtime.py`. The verifier
+reports import failures and gives sampler startup 60 seconds before recording a
+failure. The focused workflow runs on all PRs so its protected-path check cannot
+be bypassed by path filtering; manual runs skip that PR-only diff.

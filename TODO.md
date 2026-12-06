@@ -454,3 +454,5 @@ lane evidence remains retained.
 
 - Validate PDA balanced/ROM/manufacturing presets on measured production inputs
   before treating their relative objective preferences as calibrated policy.
+- ROM runtime verification: check imports and bounded sampler startup after
+  dependency changes; package availability does not establish measured ROM fields.
