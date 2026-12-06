@@ -529,3 +529,12 @@ Anchor placement; fold-path validation; anchor coverage; fold connectivity
 [9] les - Glove seam optimisation papers.pdf
 [10] smii - Auto-rigging cloth simulation.pdf
 [11] tent.md
+
+### PDA seam diagnostics
+
+`examples/solve_seams_from_rom.py` accepts `--kernel-preset` and `--mdl-preset`
+with optional file overrides. The CLI defaults to the balanced presets; library
+dataclass defaults remain unchanged. `--pda-debug` emits search counters and
+accepted-move evidence, plus an SVG objective breakdown (PNG when available).
+Weights and witness noise must be finite and non-negative. These diagnostics
+do not promote manufacturing or physical receipts.

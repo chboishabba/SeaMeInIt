@@ -23,10 +23,18 @@ try:  # Optional heavy import
 except Exception:  # pragma: no cover
     SeamGraph = None  # type: ignore[assignment]
 
-__all__ = ["build_diagnostics_report", "save_report", "render_overlay", "render_objective_breakdown", "render_objective_breakdown_svg"]
+__all__ = [
+    "build_diagnostics_report",
+    "save_report",
+    "render_overlay",
+    "render_objective_breakdown",
+    "render_objective_breakdown_svg",
+]
 
 
-def _edge_breakdown(edge: tuple[int, int], kernel: EdgeKernel, weights: KernelWeights) -> Mapping[str, float]:
+def _edge_breakdown(
+    edge: tuple[int, int], kernel: EdgeKernel, weights: KernelWeights
+) -> Mapping[str, float]:
     return {
         "rom_mean": weights.rom_mean * kernel.rom_mean,
         "rom_max": weights.rom_max * kernel.rom_max,
@@ -135,7 +143,9 @@ def render_overlay(
         verts = np.asarray(vertices, dtype=float)
         costs = np.asarray(cost_field.vertex_costs, dtype=float)
         norm_costs = (costs - np.nanmin(costs)) / max(np.nanmax(costs) - np.nanmin(costs), 1e-6)
-        ax.scatter(verts[:, 0], verts[:, 1], verts[:, 2], c=norm_costs, cmap="magma", s=3, alpha=0.4)
+        ax.scatter(
+            verts[:, 0], verts[:, 1], verts[:, 2], c=norm_costs, cmap="magma", s=3, alpha=0.4
+        )
 
     edge_cost_lookup: Mapping[tuple[int, int], float] = {}
     if cost_field is not None:
@@ -152,8 +162,14 @@ def render_overlay(
             zs = [vertices[a, 2], vertices[b, 2]]
             base_color = "cyan"
             if edge_cost_lookup:
-                edge_val = float(edge_cost_lookup.get(edge, edge_cost_lookup.get((edge[1], edge[0]), 0.0)))
-                color_scale = "red" if edge_val >= highlight_threshold * max(edge_cost_lookup.values(), default=1.0) else "cyan"
+                edge_val = float(
+                    edge_cost_lookup.get(edge, edge_cost_lookup.get((edge[1], edge[0]), 0.0))
+                )
+                color_scale = (
+                    "red"
+                    if edge_val >= highlight_threshold * max(edge_cost_lookup.values(), default=1.0)
+                    else "cyan"
+                )
                 base_color = color_scale
             ax.plot(xs, ys, zs, color=base_color, linewidth=1.5, alpha=0.9)
 
@@ -164,7 +180,6 @@ def render_overlay(
     plt.savefig(output, bbox_inches="tight", dpi=200)
     plt.close(fig)
     return output
-
 
 
 def _objective_totals(report: Mapping[str, object]) -> tuple[list[str], list[float]]:
@@ -223,7 +238,6 @@ def render_objective_breakdown(
     return output
 
 
-
 def render_objective_breakdown_svg(
     report: Mapping[str, object],
     *,
@@ -257,7 +271,7 @@ def render_objective_breakdown_svg(
     svg = (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
         f'viewBox="0 0 {width} {height}">'
-        '<title>PDA seam objective breakdown</title>'
+        "<title>PDA seam objective breakdown</title>"
         '<text x="8" y="24" font-family="sans-serif" font-size="16">PDA seam objective breakdown</text>'
         + "".join(rows)
         + "</svg>\n"

@@ -1,5 +1,10 @@
 ## Unreleased
 
+- Added selectable PDA kernel/MDL presets, search traces and SVG/optional PNG
+  objective diagnostics; reject invalid weights and non-finite witness noise.
+- Corrected merge-move no-op reporting and covered presets, invalid weights,
+  undirected merge changes and deterministic SVG output with regression tests.
+
 - Reconciled the canonical roadmap with implemented Gate 0 authority, strict
   verification API, cotangent basis, backend replay and physical/adaptive receipt
   chains; retained fresh numerical and physical evidence as separate obligations.

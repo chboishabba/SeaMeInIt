@@ -60,7 +60,9 @@ def validate_mdl_prior(prior: MDLPrior) -> MDLPrior:
     }
     invalid = [name for name, value in values.items() if not np.isfinite(value) or value < 0.0]
     if invalid:
-        raise ValueError(f"MDL weights must be finite and non-negative: {', '.join(sorted(invalid))}")
+        raise ValueError(
+            f"MDL weights must be finite and non-negative: {', '.join(sorted(invalid))}"
+        )
     return prior
 
 
@@ -95,7 +97,11 @@ def mdl_terms(
     for panel_solution in solution.panel_solutions.values():
         all_edges.update(tuple(sorted(edge)) for edge in panel_solution.edges)
 
-    lengths = np.array([_edge_length(edge, vertices) for edge in all_edges], dtype=float) if all_edges else np.array([], dtype=float)
+    lengths = (
+        np.array([_edge_length(edge, vertices) for edge in all_edges], dtype=float)
+        if all_edges
+        else np.array([], dtype=float)
+    )
 
     roughness = boundary_roughness
     if roughness is None:
@@ -103,7 +109,9 @@ def mdl_terms(
 
     symmetry_term = symmetry_penalty
     if symmetry_term is None:
-        symmetry_term = float(solution.metadata.get("symmetry_penalty", 0.0)) if solution.metadata else 0.0
+        symmetry_term = (
+            float(solution.metadata.get("symmetry_penalty", 0.0)) if solution.metadata else 0.0
+        )
 
     terms: MutableMapping[str, float] = {
         "seam_count": float(len(all_edges)),
