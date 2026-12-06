@@ -63,6 +63,8 @@ class KernelBasis:
             mass_arr = np.asarray(mass_diagonal, dtype=float)
             if mass_arr.shape != (basis.shape[0],):
                 raise ValueError("Mass diagonal must match the number of vertices.")
+            if not np.isfinite(mass_arr).all() or np.any(mass_arr < 0):
+                raise ValueError("Mass diagonal must be finite and nonnegative.")
 
         metadata = BasisMetadata(
             vertex_count=basis.shape[0],
@@ -126,6 +128,7 @@ def load_basis(path: str | Path) -> KernelBasis:
     return KernelBasis.from_arrays(
         basis,
         vertices=vertices,
+        mass_diagonal=payload["mass_diagonal"] if "mass_diagonal" in payload else None,
         source_mesh=meta_dict.get("source_mesh"),
         normalization=meta_dict.get("normalization"),
         notes=meta_dict.get("notes"),
