@@ -139,7 +139,58 @@ def analyze_identifiability(
     )
 
 
+def linear_consumer_uncertainty(
+    observation_jacobian: FloatArray,
+    consumer_jacobian: FloatArray,
+    *,
+    observation_radius: float,
+    parameter_radius: float,
+    rank_relative_threshold: float = 1e-4,
+) -> dict[str, float | int]:
+    """Bound a linearized consumer difference, retaining unresolved directions.
+
+    Radii bound differences between two admissible candidates, not noise on
+    one observation. Include camera/pose nuisance columns in both matrices
+    when those quantities are uncertain. Nonlinear remainder is not covered.
+    """
+    j = np.asarray(observation_jacobian, dtype=np.float64)
+    q = np.asarray(consumer_jacobian, dtype=np.float64)
+    if (j.ndim != 2 or q.ndim != 2 or j.shape[1] != q.shape[1]
+            or not j.shape[1] or not q.shape[0]
+            or not np.isfinite(j).all() or not np.isfinite(q).all()):
+        raise ValueError("invalid observation or consumer Jacobian")
+    if (not np.isfinite([observation_radius, parameter_radius, rank_relative_threshold]).all()
+            or min(observation_radius, parameter_radius) < 0
+            or not 0 < rank_relative_threshold < 1):
+        raise ValueError("invalid uncertainty policy")
+    if j.shape[0]:
+        _, singular, vt = np.linalg.svd(j, full_matrices=j.shape[0] < j.shape[1])
+        rank = int(np.count_nonzero(singular > singular[0] * rank_relative_threshold))
+    else:
+        singular = np.empty(0)
+        vt = np.eye(j.shape[1])
+        rank = 0
+    resolved = q @ vt[:rank].T
+    unresolved = q @ vt[rank:].T
+    gain = float(np.linalg.norm(resolved / singular[:rank], ord=2)) if rank else 0.0
+    hidden_gain = float(np.linalg.norm(unresolved, ord=2)) if unresolved.size else 0.0
+    bound = min(
+        gain * observation_radius + hidden_gain * parameter_radius,
+        float(np.linalg.norm(q, ord=2)) * parameter_radius,
+    )
+    if not np.isfinite([gain, hidden_gain, bound]).all():
+        raise ValueError("nonfinite consumer uncertainty")
+    return {
+        "effective_rank": rank,
+        "parameter_dimension": j.shape[1],
+        "resolved_gain": gain,
+        "unresolved_gain": hidden_gain,
+        "linearized_consumer_bound": bound,
+    }
+
+
 __all__ = [
+    "linear_consumer_uncertainty",
     "IdentifiabilitySpectrum",
     "analyze_identifiability",
     "compute_shape_jacobian",
