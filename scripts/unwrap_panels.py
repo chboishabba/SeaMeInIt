@@ -3223,6 +3223,54 @@ def _infer_grain_direction(vertices: np.ndarray, panel: PanelPatch, uv: np.ndarr
     return "bias"
 
 
+def _save_selected_material_atlas(
+    path: Path,
+    *,
+    mesh_path: Path,
+    original_vertices: np.ndarray,
+    original_faces: np.ndarray,
+    chart_vertices: np.ndarray,
+    panels: Sequence[PanelPatch],
+    uv_by_panel: Mapping[str, np.ndarray],
+) -> str:
+    """Bind the actual selected UV rows to their source incidence.
+
+    Inserted material has its own chart identity; -1 is an unresolved body
+    address, not a nearest-vertex guess. Panel ID distinguishes cut sides.
+    """
+    source_count = len(original_vertices)
+    if not np.array_equal(chart_vertices[:source_count], original_vertices):
+        raise ValueError("Chart materialization changed source coordinates without a map.")
+    by_face: dict[tuple[int, ...], list[int]] = {}
+    for index, face in enumerate(original_faces):
+        by_face.setdefault(tuple(sorted(map(int, face))), []).append(index)
+    payload = dict(uv_by_panel)
+    payload["material_mesh_sha256"] = np.asarray(_sha256_file(mesh_path))
+    payload["material_source_vertex_count"] = np.asarray(source_count)
+    for idx, panel in enumerate(panels):
+        key = f"panel_{idx}"
+        ids = np.asarray(panel.vertices, dtype=np.int64)
+        if len(ids) != len(uv_by_panel[key]) or len(set(ids.tolist())) != len(ids):
+            raise ValueError("Selected UV rows do not align with chart vertex IDs.")
+        local = {int(vertex): row for row, vertex in enumerate(ids)}
+        faces = np.asarray(panel.faces, dtype=np.int64).reshape(-1, 3)
+        local_faces = np.asarray(
+            [[local[int(vertex)] for vertex in face] for face in faces],
+            dtype=np.int64,
+        ).reshape(-1, 3)
+        source_faces = []
+        for face in faces:
+            matches = by_face.get(tuple(sorted(map(int, face))), [])
+            source_faces.append(matches[0] if len(matches) == 1 else -1)
+        payload[f"{key}_chart_vertex_ids"] = ids
+        payload[f"{key}_source_vertex_ids"] = np.where(ids < source_count, ids, -1)
+        payload[f"{key}_source_face_ids"] = np.asarray(source_faces, dtype=np.int64)
+        payload[f"{key}_local_faces"] = local_faces
+        payload[f"{key}_material_positions"] = np.asarray(chart_vertices[ids], dtype=float)
+    np.savez_compressed(path, **payload)
+    return _sha256_file(path)
+
+
 def unwrap_panels(
     *,
     solver_receipt_path: Path,
@@ -3282,6 +3330,8 @@ def unwrap_panels(
         cut_topology_panels_are_disks = bool(cut_topology_receipt.panels_are_disks)
 
     vertices, faces = _load_mesh(mesh_path)
+    original_vertices = vertices.copy()
+    original_faces = faces.copy()
     seam_payload = _load_seam_payload(seam_edges_path)
     seam_edges = seam_payload.edges
     if seam_payload.face_labels is not None:
@@ -4096,6 +4146,12 @@ def unwrap_panels(
             panel_unwrap_blockers.append("operator_materialized_but_serialization_failed")
         panel_unwrap_blockers.append("panel_serialization_blocked")
         panel_unwrap_blockers = list(dict.fromkeys(panel_unwrap_blockers))
+    # Save only the final selected chart topology, not rejected candidate IDs.
+    uv_hash = _save_selected_material_atlas(
+        uv_path, mesh_path=mesh_path, original_vertices=original_vertices,
+        original_faces=original_faces, chart_vertices=vertices,
+        panels=per_panel_patches, uv_by_panel=per_panel_uv,
+    )
     promotion = 1 if not panel_unwrap_blockers else 0
     selected_backends = set(selected_backend_per_panel)
     receipt_backend = next(iter(selected_backends)) if len(selected_backends) == 1 else None
