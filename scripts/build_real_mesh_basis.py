@@ -71,6 +71,8 @@ def build_real_mesh_basis(
     blocked_consumers: list[str] = []
     if carrier_receipt.promotion != 1:
         blocked_consumers.append("unpromoted_carrier_receipt")
+    if getattr(carrier_receipt, "repaired_export_hash", None) not in (None, _sha256(mesh_path)):
+        blocked_consumers.append("carrier_mesh_hash_mismatch")
     if spectral_res.orthogonality_error > orthogonality_tolerance:
         blocked_consumers.append("orthogonality_error_exceeds_tolerance")
     if spectral_res.laplacian_diagnostics.isolated_vertex_count > 0:
@@ -110,6 +112,8 @@ def build_real_mesh_basis(
         reconstruction_error=float(spectral_res.orthogonality_error),
         promotion=promotion,
         blocked_consumers=blocked_consumers,
+        basis_hash=_sha256(out_basis),
+        promotion_threshold=orthogonality_tolerance,
     )
 
     out_receipt.parent.mkdir(parents=True, exist_ok=True)
