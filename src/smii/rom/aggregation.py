@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass
-from typing import Iterable, Mapping, MutableMapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any, Iterable, Mapping, MutableMapping, Sequence
 
 import numpy as np
 
@@ -19,6 +19,8 @@ class RomSample:
     pose_id: str
     coeffs: Mapping[str, ArrayLike]
     observations: Mapping[str, float | bool] | None = None
+    weight: float = 1.0
+    metadata: Mapping[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,6 +81,18 @@ class RejectionReason:
 
 
 @dataclass(frozen=True, slots=True)
+class MovementTerm:
+    """Compact reopening factor: original sample ordinal, weight, coefficients."""
+
+    ordinal: int
+    pose_id: str
+    base_weight: float
+    task_weight: float
+    effective_weight: float
+    coefficients: tuple[float, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class RomAggregation:
     """Aggregation result across one or more fields."""
 
@@ -89,6 +103,8 @@ class RomAggregation:
     total_samples: int
     rejection_report: RejectionReport
     edges: Sequence[tuple[int, int]] | None
+    movement_terms: Mapping[str, tuple[MovementTerm, ...]] = field(default_factory=dict)
+    rejected_movements: tuple[tuple[int, str, tuple[str, ...]], ...] = ()
 
 
 def _init_accumulators(count: int, field_names: Sequence[str]) -> MutableMapping[str, dict[str, np.ndarray]]:
@@ -119,7 +135,11 @@ def _finalize_stats(accumulators: Mapping[str, dict[str, np.ndarray]]) -> Mappin
                 sample_count=present_count,
             )
             continue
-        denom = weight_sum if weight_sum > 0.0 else float(present_count)
+        if not np.isfinite(weight_sum) or weight_sum <= 0.0:
+            raise ValueError(f"Field '{name}' has no positive admitted measure.")
+        if not all(np.isfinite(acc[key]).all() for key in ("sum", "sumsq", "max")):
+            raise ValueError(f"Field '{name}' has nonfinite reduction.")
+        denom = weight_sum
         mean = acc["sum"] / denom
         variance = np.maximum(acc["sumsq"] / denom - mean**2, 0.0)
         finalized[name] = FieldStats(
@@ -203,6 +223,8 @@ def aggregate_fields(
         diagnostics_top_k: Number of hotspots to surface per field.
         sample_weights: Optional weights applied per sample (mapping by pose_id or sequence
             aligned to iteration order). Missing entries default to 1.0.
+        These multiply the sample's base measure. Zero-weight accepted samples
+        still participate in the unweighted safety maximum.
     """
 
     iterator = list(samples)
@@ -239,6 +261,8 @@ def aggregate_fields(
 
     total_samples = len(iterator)
     accepted_samples = 0
+    movement_terms: dict[str, list[MovementTerm]] = {}
+    rejected_movements: list[tuple[int, str, tuple[str, ...]]] = []
     rejection_reasons: Counter[str] = Counter()
     rejection_details: dict[str, GateReason] = {}
     gate_runtime_state = gate.new_runtime_state() if gate is not None else None
@@ -251,19 +275,25 @@ def aggregate_fields(
             )
             decision = gate.evaluate(observed)
             if not decision.accepted:
+                rejected_movements.append((idx, sample.pose_id, tuple(r.id for r in decision.reasons)))
                 for reason in decision.reasons:
                     rejection_reasons.update([reason.id])
                     rejection_details.setdefault(reason.id, reason)
                 continue
 
-        weight = 1.0
+        base_weight = float(sample.weight)
+        task_weight = 1.0
         if sample_weights is not None:
             if isinstance(sample_weights, Mapping):
-                weight = float(sample_weights.get(sample.pose_id, 1.0))
+                task_weight = float(sample_weights.get(sample.pose_id, 1.0))
             else:
                 if idx < len(sample_weights):
-                    weight = float(sample_weights[idx])
-        weight = max(weight, 0.0)
+                    task_weight = float(sample_weights[idx])
+        if not np.isfinite([base_weight, task_weight]).all() or min(base_weight, task_weight) < 0:
+            raise ValueError(f"Invalid movement measure: {sample.pose_id}")
+        weight = base_weight * task_weight
+        if not np.isfinite(weight):
+            raise ValueError(f"Nonfinite effective movement measure: {sample.pose_id}")
 
         missing_required = [field for field in required_fields if field not in sample.coeffs]
         if missing_required:
@@ -278,6 +308,13 @@ def aggregate_fields(
                 continue
             ensure_field(field_name)
             field_values = projector.project(coeffs)
+            if not np.isfinite(field_values).all():
+                raise ValueError(f"Nonfinite projected movement field: {sample.pose_id}/{field_name}")
+            movement_terms.setdefault(field_name, []).append(MovementTerm(
+                ordinal=idx, pose_id=sample.pose_id, base_weight=base_weight,
+                task_weight=task_weight, effective_weight=weight,
+                coefficients=tuple(float(value) for value in coeffs),
+            ))
             acc = vertex_acc[field_name]
             acc["sum"] += weight * field_values
             acc["sumsq"] += weight * (field_values**2)
@@ -333,4 +370,6 @@ def aggregate_fields(
         total_samples=total_samples,
         rejection_report=rejection_report,
         edges=tuple(edges) if edges else None,
+        movement_terms={name: tuple(terms) for name, terms in movement_terms.items()},
+        rejected_movements=tuple(rejected_movements),
     )
