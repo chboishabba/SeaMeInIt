@@ -529,3 +529,10 @@ Anchor placement; fold-path validation; anchor coverage; fold connectivity
 [9] les - Glove seam optimisation papers.pdf
 [10] smii - Auto-rigging cloth simulation.pdf
 [11] tent.md
+
+### ROM runtime verification
+
+Install `.[rom,test]` and run `python tools/verify_rom_runtime.py`. The verifier
+reports import failures and gives sampler startup 60 seconds before recording a
+failure. The focused workflow runs on all PRs so its protected-path check cannot
+be bypassed by path filtering; manual runs skip that PR-only diff.

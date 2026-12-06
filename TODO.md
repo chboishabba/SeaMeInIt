@@ -451,3 +451,6 @@ lane evidence remains retained.
   - Regime layer: extend PDA state with fabric assignments and grain rotations; add moves (`switch_fabric`, `rotate_grain`), manufacturability/MDL modifiers.
   - Diagnostics: per-panel rationale (fabric vs ROM), overlays showing fabric regimes + seams, stability under ROM and grain jitter; add task/fabric-aware example driver `examples/task_fabric_seam_demo.py`.
   - Add loop-mode panel controls (`min_panels`, `max_panels`) and chart-complexity regularization to prevent over-fragmented seam sets.
+
+- ROM runtime verification: check imports and bounded sampler startup after
+  dependency changes; package availability does not establish measured ROM fields.

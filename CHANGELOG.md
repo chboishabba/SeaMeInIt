@@ -1,5 +1,8 @@
 ## Unreleased
 
+- Bound ROM sampler verification to 60 seconds and report timeout failures.
+- Run ROM CI on all PRs, fetch full history, fail on diff errors, and skip the
+  PR-only protected-path comparison for manual runs.
 - Reconciled the canonical roadmap with implemented Gate 0 authority, strict
   verification API, cotangent basis, backend replay and physical/adaptive receipt
   chains; retained fresh numerical and physical evidence as separate obligations.
