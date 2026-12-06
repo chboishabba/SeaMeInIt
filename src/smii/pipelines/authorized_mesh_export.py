@@ -9,6 +9,8 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
+from smii.meshing.material_geometry import frame, triangles
+
 from smii.meshing import build_body_carrier_receipt_v2, repair_body_mesh_for_export
 
 from .fit_from_images import (
@@ -125,7 +127,11 @@ def _mesh_evidence(
     closed = False
     connected = False
     if indexed:
+        _, _, _, _, nondegenerate = frame(triangles(vertices, faces.astype(np.int64)))
+        indexed = bool(nondegenerate.all())
+    if indexed:
         edge_counts: dict[tuple[int, int], int] = {}
+        orientation: dict[tuple[int, int], int] = {}
         integer_faces = np.asarray(faces, dtype=np.int64)
         for triangle in integer_faces:
             for offset in range(3):
@@ -138,7 +144,11 @@ def _mesh_evidence(
                     )
                 )
                 edge_counts[edge] = edge_counts.get(edge, 0) + 1
-        closed = bool(edge_counts) and all(count == 2 for count in edge_counts.values())
+                direction = 1 if int(triangle[offset]) < int(triangle[(offset + 1) % 3]) else -1
+                orientation[edge] = orientation.get(edge, 0) + direction
+        closed = (bool(edge_counts) and all(count == 2 for count in edge_counts.values())
+                  and all(value == 0 for value in orientation.values())
+                  and len(np.unique(np.sort(integer_faces, axis=1), axis=0)) == len(integer_faces))
         connected = _face_components(integer_faces) == 1
 
     topology = {
@@ -294,6 +304,10 @@ def save_regression_mesh(
             warnings.append("final_export_repaired")
 
     _save_checkpoint(path, final_vertices, final_faces)
+    # Authorize the serialized bytes, not their pre-cast in-memory precursor.
+    with np.load(path, allow_pickle=False) as exported:
+        final_vertices = exported["vertices"]
+        final_faces = exported["faces"]
     raw_topology, _, _ = _mesh_evidence(raw_vertices, raw_faces)
     candidate_topology, _, _ = _mesh_evidence(candidate_vertices, candidate_faces)
     final_topology, geometry_finite, topology_valid = _mesh_evidence(
