@@ -145,3 +145,40 @@ def test_continuous_welded_solver_uses_each_panel_rest_coordinates():
     assert out["balance"]["max_free_component_n"]<=1e-7
     np.testing.assert_array_equal(out["chart_xyz_m"][0][[0,2]],
                                   out["chart_xyz_m"][1][[0,1]])
+
+
+def test_coupled_cut_rechecks_mechanics_at_final_thermal_state():
+    from smii.garment.separator_design import solve_coupled_cut
+    a=np.array([[0.,0.],[1.,0.],[1.,1.]])
+    b=np.array([[0.,0.],[1.,1.],[0.,1.]])
+    def chart(ids,fid,uv):
+        return SimpleNamespace(vertices=np.column_stack((uv,np.zeros(3))),
+            source_vertex_ids=np.array(ids),source_face_ids=(fid,),
+            faces=np.array([[0,1,2]]),boundary_cycles=((0,1,2),))
+    domain=SimpleNamespace(charts=(chart([0,1,2],0,a),chart([0,2,3],1,b)),
+        seam_pairs={(0,2):((0,2,0,0),(1,0,1,1))})
+    xyz=np.array([[0.,0.,0.],[1.,0.,0.],[1.,1.,0.],[0.,1.,0.]])
+    free=np.zeros_like(xyz,dtype=bool)
+    free[2,0]=True
+    def temperature_law(t):
+        return MembraneLaw(4.+.01*(t.mean()-300.),2.,3.,.5,(.2,.2),(3.,3.),.99)
+    loads=np.zeros_like(xyz)
+    loads[2,0]=.1
+    args=(domain,(a,b),xyz,[temperature_law]*2,[1.,1.],loads,free,
+          {0:300.,1:320.,3:300.},np.zeros(4),[2])
+    out=solve_coupled_cut(*args)
+    assert out["converged"]
+    assert out["xyz_m"][2,0]>1.
+    assert out["coupling_residual_history"][-1][0]<=1e-7
+    assert out["coupling_residual_history"][-1][1]<=1e-8
+    np.testing.assert_array_equal(out["chart_temperature_k"][0][[0,2]],
+                                  out["chart_temperature_k"][1][[0,1]])
+    assert not solve_coupled_cut(*args,max_coupling_steps=1,membrane_steps=0)["converged"]
+
+
+def test_floating_thermal_component_is_refused():
+    xyz=np.array([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.],
+                  [2.,0.,0.],[3.,0.,0.],[2.,1.,0.]])
+    with pytest.raises(ValueError,match="Dirichlet anchor"):
+        solve_thermal_separator(xyz,np.array([[0,1,2],[3,4,5]]),
+                                [1.,1.],{0:300.},np.zeros(6),[1])
