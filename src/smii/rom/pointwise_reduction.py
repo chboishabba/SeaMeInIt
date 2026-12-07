@@ -5,28 +5,22 @@ Mean terms are additive. Peaks and variance are distinct nonlinear consumers.
 """
 from __future__ import annotations
 
-import hashlib
 from dataclasses import asdict
 from typing import Mapping, Sequence
 
 import numpy as np
 
 from .aggregation import MovementTerm, RomAggregation
-from .basis import KernelProjector
-
-
-def matrix_digest(matrix: np.ndarray) -> str:
-    array = np.ascontiguousarray(matrix, dtype="<f8")
-    h = hashlib.sha256()
-    h.update(np.asarray(array.shape, dtype="<i8").tobytes())
-    h.update(array.tobytes())
-    return h.hexdigest()
+from .basis import KernelProjector, matrix_digest
 
 
 def reduction_payload(aggregation: RomAggregation, projector: KernelProjector) -> dict:
+    digest=matrix_digest(projector.basis.matrix)
+    if aggregation.basis_matrix_sha256 is not None and aggregation.basis_matrix_sha256!=digest:
+        raise ValueError("aggregation does not match supplied basis")
     return {
         "schema": "smii.pointwise_rom_reduction.v1",
-        "basis_matrix_sha256": matrix_digest(projector.basis.matrix),
+        "basis_matrix_sha256": digest,
         "vertex_count": projector.vertex_count,
         "component_count": projector.component_count,
         "peak_policy": "all_admitted_including_zero_measure",
