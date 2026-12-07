@@ -163,3 +163,111 @@ Flailing: existing ROM tri-gate meet must preserve geometry and contact obligati
 | G9 closure | global section theorem conditional on actual local witnesses | existing receipt chain, no new automatic authority | digital artifact accepted, fabricated suit, measured wear/ROM/thermal and independent safety validation |
 
 Proof source and test source are not proof checking or physical validation. No SLR runtime. Agda compiler not available in this session; no kernel-check claim. Runtime geometry implementation uses existing SMII NumPy stack. Strict ordered-geometry admission currently deliberately refuses nonidentical neutral/reference arrays, including legitimate remeshes or differently posed carriers, until an explicit material correspondence is available; not a claim that those carriers are intrinsically invalid. No invented physical tissue limits, no weakening of existing policy. Humanitarian under-$100 bulk target remains a design target, not achieved cost or specialist PPE certification.
+
+
+## 2026-12-07: production differential realization and pointwise readback
+
+Reconciled PR #71 (merged multiview calibration/referee), historical
+docs/b_ogre_and_afflec_crown_audit_20260311.md, and DASHI #107, #600/#601,
+#1225, #1576, #1578. #71 addressed conditioning on synthetic known-camera
+controls, not the gradient connection of the actual image-fitting loop.
+At b1acb2bb, inference-only provider joints cut the image-loss gradient
+from body shape and pose. The user's local RCA reports prior-only replay
+to 2.4e-7 and unchanged heuristic pose. That replay is not independently
+executed here; the source defect was independently verified. The old
+skull-mode cause is not yet isolated; missing rear views remain a hypothesis.
+The prior-only identity is ||beta||^2+||beta-beta0||^2 =
+2||beta-beta0/2||^2+||beta0||^2/2.
+
+### Implemented source
+
+- Explicit functional provider forward with caller-owned tensors, distinct
+  from no-grad inference state; the image fit uses it. Stateful setters
+  no longer retain optimization graphs. Data gradients are validated
+  separately from priors. Initial and final projected-point VJP/forward
+  secant probes (two directions, two step sizes, fixed camera) discriminate
+  disconnected, incorrect zero and genuinely zero responses. Sampling is
+  not a full Jacobian proof; the provisional FD policy is h=.002,
+  absolute tolerance=.0002, relative tolerance=.03.
+- Pelvis-centered projection has a translation gauge. Set it to zero;
+  preserve per-view pose/orientation in the evidence, use explicit zero
+  model-reference pose/orientation/translation for the canonical
+  reprojection result, not Euclidean average rotations. Existing
+  heuristic-only regression semantics remain diagnostic legacy behaviour.
+  Auto only falls back for missing capabilities/assets, not numerical
+  failures; fallback is coarse. Reprojection lacking differential evidence
+  is rejected by the existing diagnostic status calculation.
+- Existing identifiability referee profiles free nuisance response:
+  J_perp=(I-U_n U_n^T)J_beta. Track omitted nuisance operator norm and rank
+  relative to original shape scale (not roundoff after cancellation).
+  Diagnostic script uses the actual model's original vertex IDs, template,
+  shape modes and fitted betas. Optionally reopen per-view weak perspective
+  response with camera and pose columns and local unresolved vertex gain.
+  No skull region inferred from height, no morphological classification.
+- Previous tranche's committed pointwise reduction retains effective
+  movement weights, source ordinal, coefficients, rejected movements,
+  sampler metadata, projection residuals and actual edge objective terms.
+  Restores saved basis mass measure. Selected chart atlas preserves original
+  face/vertex incidence and distinct inserted material. Pointwise query
+  traverses hash-linked inputs; original-face queries only. Mean contribution
+  is additive, variance and peak must be evaluated sample-wise; local edge
+  objective is not global design causality. Existing UV/manufacturing code
+  and these additions still require integrated execution. Missing weighted
+  physical fields cannot silently become zero evidence for promotion.
+
+### Executed discrimination
+
+- Local CPU PyTorch 2.10: 6 tests passed on exact committed helper
+  blob 8dc95932030eb0be841838db1acb691a84535ae5 and test blob
+  bd7e43e908ea829b3e2200ab083305928c222922.
+- Four nuisance-profile tests passed, exact test blob
+  eb380512a901b0a49b33397d0b47319a9bf6a9f0, extracted function matching
+  FNV-1a fingerprint f6bfe3b5. Isolated namespace harness (not a full
+  installed SMII checkout). Combined: 10 passed in 1.41 seconds.
+- Correct and genuinely zero derivative admitted; disconnected and
+  artificially zero reverse gradient refused despite finite forward output.
+  Connected shape response completely aliased by nuisance gives rank zero;
+  independent calibrated response survives. Exact linear shape-mode
+  removal and half-initialization checked on controlled tensors.
+- Functional provider test and connected/disconnected production
+  reprojection fixture updated, not executed here. No full-suite, Ruff,
+  Agda, real body, physical or manufacturing acceptance claimed.
+
+### Actual local RCA deliverable
+
+Use the existing licensed SMPL-X installation and saved raw regression JSON
+(not a measurement-only fit or an aggregate report). On the unmodified
+historical source files, run the read-only diagnostic:
+
+```sh
+python scripts/diagnose_capture_geometry.py \
+  --model-path assets/smplx --gender neutral \
+  --parameters /path/to/raw_regression.json \
+  --initial-parameters /path/to/recovered_initial_parameters.json \
+  --output outputs/capture_rca/shape_modes.npz --profile
+```
+
+Initial parameters are optional; profile requires per_view, observations
+and optimization_report camera/joint entries. Explicit row budget; no
+downloads. NPZ contains template, signed mode contributions, original faces,
+shape-only vertices, optional initial difference and nuisance-profiled
+vertex displacement gain. Inspect the same posterior skull vertices on
+template, init, prior-only, fitted and actual mesh stages; no repair or
+new fit is performed by this command. Profile reports a local gain, not
+a calibrated uncertainty interval.
+
+### Remaining connected P0 payment (not receipt proliferation)
+
+| Phase | Existing geometry/proof owner | Exact remaining payment |
+|---|---|---|
+| G1 capture | #71 calibrated cameras/shape referee; differential/consumer descent | actual source asset, camera convention and full admitted nonlinear nuisance/shape uncertainty; verify new real optimizer with independent same-view intervention |
+| G2/G4 body/motion | material hyperfabric, ROM gates, parent frame readback | exact initial skull-mode attribution; parent-relative rest-frame initializer using loaded skeleton, actual twist/coupling/contact constraints; distinguish valid extreme pose and trajectory from numerical flailing |
+| G3/G6/G7 material/return | material fibre, typed pants interfaces, A/B owner | persistent material maps at actual remesh and deformation, ordered surface paths and inserted material side interfaces; execute calibrated A/B with actual comparable carriers |
+| G5 field basis | three-kernel and consumer readback | calibrated material/contact/thermal laws, field-specific projection bounds and admitted real corpus; pointwise counterfactual recomputation of coupled design alternatives |
+| G8 manufacturing | AdaptiveWearableCompiler, metric correction, BT369 and textile/Jacquard | P0 distortion, P2 foldovers, ordered cut/allowance boundary (not vertex array order), real seam pairing, complete pattern package and thermal/rigid CAD |
+| G9 physical | physical/adaptive/deployment owners | manufactured specimen, measured wear/ROM/thermal/fatigue, hardware and independent safety validation |
+
+Proof sources and actual runtime acceptance remain separate. The new functional
+fit changes historical behaviour deliberately; a corrected gradient is not
+proof of correct axes, calibration, skull morphology or pose. No SLR or
+factory runtime dependency. No CI requested, no historical outputs replaced.
