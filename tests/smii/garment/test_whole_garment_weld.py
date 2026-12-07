@@ -155,3 +155,38 @@ def test_existing_pattern_model_accepts_derived_cut_candidate():
     assert len(pattern.charts)==1 and not pattern.seams
     restored=FullSuitPattern.from_dict(pattern.to_dict())
     np.testing.assert_array_equal(restored.charts[0].source_face_ids,[0])
+
+
+def test_variable_weave_density_and_tension_bound_to_chart():
+    from smii.garment.spatial_weave import SpatialWeaveControl
+    from smii.garment.jacquard_material import bind_weave_rectangle, verify_bound_chart
+    v=np.array([[0.,0.,0.],[1.,0.,0.],[1.,1.,0.],[0.,1.,0.]])
+    f=np.array([[0,1,2],[0,2,3]])
+    chart=materialize_cut_domain(v,f,()).charts[0]
+    uv=chart.vertices[:,:2]
+    control=SpatialWeaveControl([.1,.4],[.2,.3],
+        warp_feed_tension_n=[[1.,2.],[1.,2.]], weft_feed_tension_n=[3.,4.],
+        warp_relaxed_tension_n=[[.1,.2],[.3,.4]])
+    patch=bind_weave_rectangle(chart,uv,np.array([[True,False],[False,True]]),
+        origin_m=(.25,.25),width_m=.5,length_m=.5,grain_angle_rad=0.,
+        warp_lengths_m=np.ones(2)*.5,weft_lengths_m=np.ones(2)*.5,
+        warp_linear_density_kg_m=np.ones(2)*.001,
+        weft_linear_density_kg_m=np.ones(2)*.001,spatial_control=control)
+    assert verify_bound_chart(patch,chart,uv)
+    np.testing.assert_allclose(patch.crossing_uv_m,
+        [[[.35,.30],[.35,.55]],[[.60,.30],[.60,.55]]])
+    np.testing.assert_allclose(patch.topology_observables()["local_warp_density_per_m"],[10.,2.5])
+    assert patch.spatial_control.warp_feed_tension_n[1,1]==2.
+    assert patch.spatial_control.warp_relaxed_tension_n[1,1]==.4
+    assert patch.spatial_control.weft_relaxed_tension_n is None
+    assert patch.density_kg_m2==pytest.approx(.008)
+
+
+def test_spatial_weave_rejects_nonphysical_or_incomplete_controls():
+    from smii.garment.spatial_weave import SpatialWeaveControl
+    with pytest.raises(ValueError,match="positive cell"):
+        SpatialWeaveControl([0.,.4],[.2,.3])
+    with pytest.raises(ValueError,match="force field"):
+        SpatialWeaveControl([.1,.4],[.2,.3],warp_feed_tension_n=[[1.,-1.],[1.,1.]])
+    with pytest.raises(ValueError,match="do not cover"):
+        SpatialWeaveControl([.1,.4],[.2,.3]).check_patch(2,2,.6,.5)
