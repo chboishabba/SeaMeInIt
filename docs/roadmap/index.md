@@ -10,6 +10,16 @@ lane history, but priority decisions should start here.
 
 ## Current State
 
+**2026-12-07 artifact evidence:** the owner rejects the curated refined and
+repaired body as goblin morphology, including posterior-skull distortion.
+Historical receipt promotion does not override this rejection. See
+[checkpoint evidence](https://github.com/chboishabba/SeaMeInIt/blob/main/docs/roadmap/morphology_checkpoint_evidence_20261207.md) and its
+hash-bound human calibration. The RCA confirms that the body provider disables gradients during reprojection
+fitting; prior-only optimization reproduces the saved shape. Skull-specific
+attribution remains open, and downstream body acceptance remains withheld.
+
+**Whole-garment P0:** [Phase, exact remaining lemmas, and executed controls](whole_garment_weld_20261207.md). This is the synchronized proof/implementation ledger for PRs #77 and DASHI #1578. New cut/material route remains diagnostic until the whole personal-body/ROM/garment chain is accepted.
+
 The Gate 0-7 receipt chain exists as a constraint system:
 
 ```text
