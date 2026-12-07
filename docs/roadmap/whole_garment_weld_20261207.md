@@ -130,3 +130,87 @@ garment optimization). These support comparison and reuse, not a claim
 that existing DASHI or SMII beats them. The controlled finite
 optimization is distinct from continuous geometry and constitutive
 identification.
+
+
+## 2026-12-07 — independent domain composition and joint material realization
+
+Controlling proof roadmap: DASHI #1578
+[reconciled G1–G9 plan](https://github.com/chboishabba/dashi_agda/blob/c87282ce2ccd6edaf1359f69605b06b4c2592187/Docs/roadmaps/SeaMeInItMorphologyHyperfabric20261206.md).
+Body, ROM and demand are independently inspectable hyperfabrics; composition
+retains every internal relation and adds site/history-indexed ports. Do
+not identify garment with body. Existing G6 representation and G7 actual
+back-transfer remain controlling, in addition to geometric chart refinement.
+
+### Implemented
+
+- spatial_weave.py (710a4609) and jacquard_material.py (25544c99):
+  nonuniform positive relaxed warp-cell widths and weft-cell lengths,
+  validated against physical rectangular patch extent, separate optional
+  feed/relaxed force fields; material crossing centres bind to actual UV
+  and source barycentric chart. Not arbitrary loom tension control, not
+  fully two-dimensional nonseparable yarn geometry. Missing forces stay
+  unknown, not inferred from pitch. Existing uniform route unchanged.
+- joint_metric.py (e329f7a5, ee2db319): exact derivative formula of declared
+  Green-strain energy, second Piola and current world-frame membrane
+  resultant (N/m), per-history responses and selected actual material
+  parameters; optional rest chart generator and hard response predicate
+  checked even for zero-weight admitted motions. This does not calculate
+  body contact pressure, clinical support, wrinkling or shell equilibrium.
+- FullSuitPartitioner.partition_from_design_candidates (387bf727):
+  enumerate declared complete design × cut family with same motion and
+  demand policy. Retain each material alternative's cut comparisons;
+  select finite minimum only over feasible evaluated candidates. A design
+  can be a per-face material field and alternative rest-chart mapping.
+  No independently optimized regions welded without interface state.
+- cut_domain.py and partitioner (fb7fb1c, a7561d3e): preserve winning
+  evaluated payload instead of re-invoking callbacks on the winner.
+  Score equality is insufficient for source identity.
+- Tests added in test_whole_garment_weld.py (5ca02d0, b207b95c), including
+  nonuniform weave coordinate readback and rejection of inadequate
+  directional response on zero-weight admitted motion.
+
+### Local evidence
+
+SpatialWeaveControl exact Git blob b86550f8c5e04d5f9c9e55a9c5cd0e28576acc69:
+four isolated checks passed (nonuniform centres/density and independent
+force, zero cell, negative force, coverage mismatch). MembraneLaw and
+metric_response extracted from blob 7918ddc497ae730da2039a7396788eb9cad91ceb,
+4535 chars, FNV32 d35e719c, four isolated checks passed: synthetic reference
+and current resultants, central energy derivative, rotation objectivity,
+soft/stiff contrast. At 20% extension the declared soft/stiff fixtures
+give current directional resultants 0.0264/1.056 N/m; derivative
+0.5279999999441287 vs 0.528 J per unit stretch. These are diagnostic
+controls, not measured coupon data. Full integration, actual cut×material
+test, Agda checking, licensed body/ROM and fabrication not run.
+
+### Product deliverables and acceptance route
+
+| Gate | Next exact product payment | Terminal evidence |
+|---|---|---|
+| G1–2 | actual corrected fit on personal source, nonlinear uncertainty and skull checkpoint, real rig | accepted personal carrier; preserve main goblin refusal until resolved |
+| G3 | actual atlas transport across remesh/inserted material, transition/orientation and coverage | source-bound personal address and consumer readback |
+| G4 | admitted ROM histories, anatomical coupling, contact and L3 scoped convergence | personal motion corpus, no flailing or averaged embedding |
+| G5 | B0 Gram/residual and actual body/ROM/demand ports; calibrated physical response | reusable signed, directional, temporal demand/achieved fields |
+| G6 | whole-carrier coarse/fine shared atlas, multichannel bounds, same-frame A/B | independent measured geometric comparison and fine reopening |
+| G7 | whole-domain candidate producer, full seam footprint, actual return and oriented chains | feasible whole garment topology and valid chart cover |
+| G8 | coupled contact/equilibrium/thermal solver, calibrated material family, separator state, shaping and machine restrictions | joint textile/rest geometry/seam selection and actual accessible manufacturing geometry |
+| G9 | physical prototypes, measured fit/wear/ROM/thermal/fatigue, repair, safety and BOM | cutter-ready package and validated modular assembly; no specialist PPE claim without validation |
+
+Parallelize G3–8 against independently admitted controlled carriers; no
+requirement to wait for personal capture to test finite geometry. Real
+personalized terminal cannot bypass G1–2. G8's diagnostic current
+resultant is one step toward demand constraints, not a replacement for
+the original full contact/material/thermal operator. The finite material
+and cut family is externally generated; the general 369 separator
+optimization, calibrated process compiler and physical shell solve remain.
+Do not promote based on the diagnostic family or new receipt fields.
+
+Relevant external comparators: Pietroni et al. 2022 DOI
+10.1145/3528223.3530145; Wolff et al. 2023 DOI 10.1111/CGF.14728;
+Kassaw and Ayele 2024 DOI 10.1080/15440478.2024.2334410; Singal et al.
+2024 DOI 10.1038/s41467-024-46498-z; Christidi, Louter and Popescu 2026
+DOI 10.1007/s44223-025-00111-5. The last provides a direct example of
+inverse form finding to empirical knit-architecture assignment and
+fabrication in a structural membrane under a prescribed load, not an
+empirical wearable material database. JMD/DASHI owns the new
+hyperfabric composition and conditional finite-search proof source.
