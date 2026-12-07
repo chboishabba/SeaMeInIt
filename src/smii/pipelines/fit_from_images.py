@@ -1293,6 +1293,8 @@ def _reprojection_fit_from_images(
     iterations: int = 200,
 ) -> SMPLXRegressionResult:
     torch = _lazy_import_torch()
+    from .differential_fit import audit_response, data_gradients, DifferentialTransportError
+
     detector_used = _coerce_detector_for_reprojection(detector)
     observations = _build_observations(image_paths, detector=detector_used)
 
@@ -1335,11 +1337,9 @@ def _reprojection_fit_from_images(
         dtype=dtype,
         requires_grad=True,
     )
-    transl = torch.tensor(
-        np.stack([frame.transl for frame in heuristic_frames], axis=0),
-        dtype=dtype,
-        requires_grad=True,
-    )
+    # Pelvis-centering removes common translation from this observation model.
+    # Fix the gauge; it cannot be estimated from this objective.
+    transl = torch.zeros((batch_size, 3), dtype=dtype)
     betas = torch.tensor(
         np.asarray(init.betas, dtype=np.float32)[None, :],
         dtype=dtype,
@@ -1375,22 +1375,24 @@ def _reprojection_fit_from_images(
     init_global_orient = global_orient.detach().clone()
     init_betas = betas.detach().clone()
 
-    optimizer = torch.optim.Adam(
-        [body_pose, global_orient, transl, betas, cam_scale, cam_shift], lr=0.05
-    )
-    loss_history: list[float] = []
-    for _ in range(max(iterations, 1)):
-        optimizer.zero_grad()
-        body.set_shape(betas.repeat(batch_size, 1))
-        body.set_body_pose(body_pose=body_pose, global_orient=global_orient, transl=transl)
-        joints = body.joints()[:, :22, :]
+    fitted_parameters = {"betas": betas, "body_pose": body_pose, "global_orient": global_orient}
+
+    def project(parameters, scale, shift):
+        joints = body.forward_parameters({
+            "betas": parameters["betas"].repeat(batch_size, 1),
+            "body_pose": parameters["body_pose"],
+            "global_orient": parameters["global_orient"],
+            "transl": transl,
+        }, return_verts=True).joints[:, :22, :]
         model_points = torch.stack(
             [joints[:, _REPROJECTION_JOINT_INDEX[name], :] for name in observed_names],
             dim=1,
         )
         pelvis = joints[:, 0:1, :]
         model_points = model_points - pelvis
-        projected = model_points[..., :2] * cam_scale.unsqueeze(1) + cam_shift.unsqueeze(1)
+        return model_points[..., :2] * scale.unsqueeze(1) + shift.unsqueeze(1)
+
+    def image_objective(projected):
         point_loss = ((projected - observed_points) ** 2 * observed_conf.unsqueeze(-1)).mean()
         x_min, y_min, x_max, y_max = _normalized_bbox_from_points(projected)
         bbox_loss = (
@@ -1399,41 +1401,57 @@ def _reprojection_fit_from_images(
             + (x_max - bbox_targets_t[:, 2]) ** 2
             + (y_max - bbox_targets_t[:, 3]) ** 2
         ).mean()
+        return point_loss + 0.25 * bbox_loss
+
+    def prior_objective():
         pose_prior = ((body_pose - init_body_pose) ** 2).mean()
         orient_prior = ((global_orient - init_global_orient) ** 2).mean()
         shape_prior = (betas**2).mean() + ((betas - init_betas) ** 2).mean()
-        loss = (
-            point_loss
-            + 0.25 * bbox_loss
-            + 0.01 * pose_prior
-            + 0.01 * orient_prior
-            + 0.01 * shape_prior
-        )
+        return 0.01 * (pose_prior + orient_prior + shape_prior)
+
+    def response(parameters):
+        return project(parameters, cam_scale.detach(), cam_shift.detach())
+
+    initial_probe = audit_response(response, fitted_parameters)
+    optimizer = torch.optim.Adam(
+        [body_pose, global_orient, betas, cam_scale, cam_shift], lr=0.05
+    )
+    loss_history: list[float] = []
+    image_history: list[float] = []
+    gradient_maxima = {name: 0.0 for name in fitted_parameters}
+    for _ in range(max(iterations, 1)):
+        optimizer.zero_grad()
+        projected = project(fitted_parameters, cam_scale, cam_shift)
+        image_loss = image_objective(projected)
+        gradients = data_gradients(image_loss, fitted_parameters, retain_graph=True)
+        for name, gradient in gradients.items():
+            gradient_maxima[name] = max(gradient_maxima[name], float(gradient.detach().abs().max()))
+        loss = image_loss + prior_objective()
+        if not torch.isfinite(loss):
+            raise DifferentialTransportError("Nonfinite total fit objective")
         loss.backward()
+        for parameter in (*fitted_parameters.values(), cam_scale, cam_shift):
+            if parameter.grad is None or not torch.isfinite(parameter.grad).all():
+                raise DifferentialTransportError("Nonfinite or absent optimizer derivative")
         optimizer.step()
+        image_history.append(float(image_loss.detach().cpu()))
         with torch.no_grad():
             cam_scale.clamp_(0.2, 3.0)
             cam_shift.clamp_(-2.0, 2.0)
         loss_history.append(float(loss.detach().cpu()))
 
+    final_probe = audit_response(response, fitted_parameters)
+    with torch.no_grad():
+        final_projection = project(fitted_parameters, cam_scale, cam_shift)
+        final_image_loss = float(image_objective(final_projection))
+        final_total_loss = final_image_loss + float(prior_objective())
+    if not np.isfinite(final_total_loss):
+        raise DifferentialTransportError("Nonfinite final objective")
     final_body_pose = body_pose.detach().cpu().numpy()
     final_global_orient = global_orient.detach().cpu().numpy()
     final_transl = transl.detach().cpu().numpy()
     final_betas = betas.detach().cpu().numpy()[0]
-    body.set_shape(np.repeat(final_betas[None, :], batch_size, axis=0))
-    body.set_body_pose(
-        body_pose=final_body_pose, global_orient=final_global_orient, transl=final_transl
-    )
-    joints = body.joints().detach().cpu().numpy()[:, :22, :]
-    model_points = np.stack(
-        [joints[:, _REPROJECTION_JOINT_INDEX[name], :] for name in observed_names],
-        axis=1,
-    )
-    model_points = model_points - joints[:, 0:1, :]
-    projected = (
-        model_points[..., :2] * cam_scale.detach().cpu().numpy()[:, None, :]
-        + cam_shift.detach().cpu().numpy()[:, None, :]
-    )
+    projected = final_projection.detach().cpu().numpy()
     reprojection_error = np.sqrt(
         np.mean((projected - observed_points.detach().cpu().numpy()) ** 2, axis=(1, 2))
     )
@@ -1450,12 +1468,23 @@ def _reprojection_fit_from_images(
         )
         for idx, obs in enumerate(observations)
     )
-    result = aggregate_regression_frames(frames)
+    # Per-view articulated fits are evidence, not a synthetic averaged pose.
+    # The downstream material carrier uses the model reference configuration.
+    result = replace(aggregate_regression_frames(frames),
+                     body_pose=np.zeros_like(init.body_pose),
+                     global_orient=np.zeros_like(init.global_orient),
+                     transl=np.zeros_like(init.transl))
     optimization_report = {
         "optimizer": "adam",
         "iterations": int(max(iterations, 1)),
         "loss_initial": float(loss_history[0]) if loss_history else 0.0,
-        "loss_final": float(loss_history[-1]) if loss_history else 0.0,
+        "loss_final": final_total_loss,
+        "image_loss_initial": image_history[0],
+        "image_loss_final": final_image_loss,
+        "image_gradient_max_abs": gradient_maxima,
+        "differential_transport": {"initial": initial_probe, "final": final_probe},
+        "carrier_pose": "model_reference_zero_pose",
+        "translation_gauge": "pelvis_centered_fixed_zero",
         "observed_joint_names": observed_names,
         "per_image_reprojection_rmse": reprojection_error.tolist(),
         "mean_reprojection_rmse": float(np.mean(reprojection_error)),
@@ -1572,7 +1601,9 @@ def regress_smplx_from_images(
                 gender=gender,
             )
         except Exception as exc:
-            if fit_mode != "auto":
+            from .differential_fit import DifferentialTransportError
+
+            if fit_mode != "auto" or isinstance(exc, DifferentialTransportError):
                 raise
             fallback_reason = f"reprojection_fallback:{type(exc).__name__}"
         else:
