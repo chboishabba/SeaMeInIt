@@ -101,3 +101,47 @@ def test_only_oriented_seam_welds_and_retains_distinct_rest_geometry():
     domain.seam_pairs={(0,2):((0,2,0,0),(1,1,0,1))}
     with pytest.raises(ValueError,match="oriented boundary"):
         welded_cut_incidence(domain,rest)
+
+
+def test_unilateral_contact_reaction_is_not_free_force_or_penetration():
+    from smii.garment.membrane_equilibrium import solve_membrane_equilibrium
+    uv=np.array([[0.,0.],[1.,0.],[0.,1.]])
+    xyz=np.array([[0.,0.,0.],[1.2,0.,0.],[0.,1.,0.]])
+    faces=np.array([[0,1,2]])
+    free=np.zeros((3,3),dtype=bool)
+    free[1,0]=True
+    lower=np.full((3,3),-np.inf)
+    lower[1,0]=1.1
+    out=solve_membrane_equilibrium(uv,faces,xyz,law(),np.zeros_like(xyz),free,
+        lower_bound_m=lower,tolerance_n=1e-9)
+    assert out["converged"]
+    assert out["xyz_m"][1,0]==1.1
+    assert out["balance"]["contact_reaction_n"][1,0]==pytest.approx(.231)
+    assert out["balance"]["max_free_component_n"]<=1e-9
+    assert out["balance"]["max_penetration_m"]==0.
+    assert out["balance"]["constraint_reaction_demand_n"][1,0]==0.
+    with pytest.raises(ValueError,match="unilateral"):
+        solve_membrane_equilibrium(uv,faces,xyz,law(),np.zeros_like(xyz),free,
+                                    lower_bound_m=lower+.2)
+
+
+def test_continuous_welded_solver_uses_each_panel_rest_coordinates():
+    from smii.garment.membrane_equilibrium import solve_welded_membrane_equilibrium
+    a=np.array([[0.,0.],[1.,0.],[1.,1.]])
+    b=np.array([[0.,0.],[1.,1.],[0.,1.]])
+    def chart(ids,fid,uv):
+        return SimpleNamespace(vertices=np.column_stack((uv,np.zeros(3))),
+            source_vertex_ids=np.array(ids),source_face_ids=(fid,),
+            faces=np.array([[0,1,2]]),boundary_cycles=((0,1,2),))
+    domain=SimpleNamespace(charts=(chart([0,1,2],0,a),chart([0,2,3],1,b)),
+        seam_pairs={(0,2):((0,2,0,0),(1,0,1,1))})
+    xyz=np.array([[0.,0.,0.],[1.,0.,0.],[1.,1.,0.],[0.,1.,0.]])
+    free=np.zeros_like(xyz,dtype=bool)
+    free[2,0]=True
+    out=solve_welded_membrane_equilibrium(domain,(a,b*1.1),xyz,[law()]*2,
+        np.zeros_like(xyz),free,tolerance_n=1e-7)
+    assert out["converged"]
+    assert out["xyz_m"][2,0]>1.
+    assert out["balance"]["max_free_component_n"]<=1e-7
+    np.testing.assert_array_equal(out["chart_xyz_m"][0][[0,2]],
+                                  out["chart_xyz_m"][1][[0,1]])
