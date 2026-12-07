@@ -7,6 +7,14 @@ lane history, but priority decisions should start here.
 
 ## Current State
 
+**2026-12-07 artifact evidence:** the owner rejects the curated refined and
+repaired body as goblin morphology, including posterior-skull distortion.
+Historical receipt promotion does not override this rejection. See
+[checkpoint evidence](morphology_checkpoint_evidence_20261207.md) and its
+hash-bound human calibration. The RCA confirms that the body provider disables gradients during reprojection
+fitting; prior-only optimization reproduces the saved shape. Skull-specific
+attribution remains open, and downstream body acceptance remains withheld.
+
 The Gate 0-7 receipt chain exists as a constraint system:
 
 ```text

@@ -1,0 +1,27 @@
+{
+  "date": "2026-12-07",
+  "source": "User inspection of checkpoint render in this conversation",
+  "display": "checkpoints_front_side.png",
+  "labels": [
+    {
+      "column": "left",
+      "label": "flailing",
+      "path": "outputs/demo/afflec_receipted_curated_20260605_143059/body/afflec_body_raw_reprojection.npz",
+      "sha256": "0036a18a91436ae694a7c758d7aa41da6efad32e111b458de74c37a2ea5db54b"
+    },
+    {
+      "column": "middle",
+      "label": "goblin",
+      "path": "outputs/demo/afflec_receipted_curated_20260605_143059/body/afflec_body_refined_pre_repair.npz",
+      "sha256": "cf1a078458e7b229be3fec7d6d45cd28800b1cf93245c764f8ecf4a1e83c5906"
+    },
+    {
+      "column": "right",
+      "label": "goblin",
+      "path": "outputs/demo/afflec_receipted_curated_20260605_143059/body/afflec_body.npz",
+      "sha256": "906e9d884df6c2eccaa987f78a2ba778a6e433d138143acdb38d2e933b71f058"
+    }
+  ],
+  "hypothesis": "Rear-skull distortion may reflect projection fitting with insufficient view coverage; causal stage not yet isolated.",
+  "physical_fit_validated": false
+}

@@ -6,6 +6,12 @@ Afflec local reference-image manifest: `docs/roadmap/afflec_reference_images_202
 
 ## Reconciled follow-up (2026-12-06)
 
+- 2026-12-07: curated refined/repaired morphology is visually rejected. RCA
+  confirms disconnected body gradients and prior-only shape fitting. Continue
+  diagnostic attribution of skull deformation within initialization/blend shapes
+  and inspect source view coverage before proposing fixes. See `docs/roadmap/morphology_checkpoint_evidence_20261207.md`.
+  This supersedes historical P3 promotion wording below as body acceptance.
+
 This status supersedes the older implementation-to-do wording below; historical
 lane evidence remains retained.
 

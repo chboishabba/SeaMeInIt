@@ -1,5 +1,12 @@
 ## Unreleased
 
+- Recorded hash-bound human rejection of curated body checkpoints and reopened
+  Gate 0 morphology acceptance; documented absent skull observations in the
+  projection objective and the pose confound in raw/refined comparisons.
+- Recorded the confirmed disconnected-gradient RCA, prior-only reproduction of
+  saved shape coefficients, unchanged heuristic pose, and a diagnostic replay
+  command. No production fix or physical-readiness claim is included.
+
 - Added selectable PDA kernel/MDL presets, search traces and SVG/optional PNG
   objective diagnostics; reject invalid weights and non-finite witness noise.
 - Corrected merge-move no-op reporting and covered presets, invalid weights,
