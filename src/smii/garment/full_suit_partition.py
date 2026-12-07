@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from copy import deepcopy
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -207,7 +208,7 @@ class FullSuitPartitioner:
             result = evaluate_domain(domain,motions,weights,law_for_chart,**policy)
             if result is None or process_evaluate is None:
                 return result
-            process = process_evaluate(material_id,domain,result)
+            process = process_evaluate(material_id,domain,deepcopy(result))
             if process is None:
                 return None
             # The producer supplies machine feasibility and an explicitly
@@ -219,7 +220,7 @@ class FullSuitPartitioner:
             if not np.isfinite(score):
                 raise ValueError("nonfinite joint design objective")
             return {**result,"mechanical_seam_score_j":result["score_j"],
-                    "score_j":score,"process_evaluation":process}
+                    "score_j":score,"process_evaluation":deepcopy(process)}
 
         best, comparisons = select_cut_domain_result(xyz,tri,candidates,forbidden_edges,evaluate)
         if best is None:
@@ -332,11 +333,11 @@ class FullSuitPartitioner:
         demand values for each required field. No body-to-cloth inference.
         Both physical demand and process gates are mandatory on this route.
         """
-        from .history_physics import bind_rom_histories, history_evaluator
+        from .history_physics import bind_rom_histories, history_evaluator, carrier_digest
         if not all(callable(x) for x in (history_gate,process_evaluate,conductance_for_design)):
             raise ValueError("coupled ROM route requires physical/process gates and design conductance")
         bound=bind_rom_histories(aggregation,projector,source_histories,
-                                 required_fields,len(vertices))
+                                 required_fields,len(vertices),source_carrier_sha256=carrier_digest(vertices,faces))
         evaluate=history_evaluator(bound,history_gate,conductance_for_design,solver_policy)
         return self.partition_from_design_candidates(
             vertices,faces,[row.xyz_m for row in bound],
