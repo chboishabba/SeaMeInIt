@@ -91,6 +91,8 @@ def metric_response(uv, local_faces, posed_vertices, law: MembraneLaw):
                 "cosine":np.concatenate([p["cosine"] for p in parts]),
                 "energy_j":np.concatenate([p["energy_j"] for p in parts]),
                 "second_piola_n_per_m":np.concatenate([p["second_piola_n_per_m"] for p in parts]),
+                "first_piola_n_per_m":np.concatenate([p["first_piola_n_per_m"] for p in parts]),
+                "internal_corner_force_n":np.concatenate([p["internal_corner_force_n"] for p in parts]),
                 "current_line_force_n_per_m":np.concatenate([p["current_line_force_n_per_m"] for p in parts]),
                 "admissible":all(p["admissible"] for p in parts)}
     u = np.asarray(uv,dtype=float)[local_faces]
@@ -124,6 +126,14 @@ def metric_response(uv, local_faces, posed_vertices, law: MembraneLaw):
     second_piola[:,0,0] = law.warp*e0 + law.coupling*e1
     second_piola[:,1,1] = law.weft*e1 + law.coupling*e0
     second_piola[:,0,1] = second_piola[:,1,0] = law.shear*engineering_shear
+    # Work-conjugate first Piola resultant in the original UV basis.
+    # Nodal internal force is minus the discrete energy gradient.
+    first_piola = fg @ second_piola @ grain.T
+    inv_du = np.linalg.inv(du)
+    grad_shape = np.concatenate((-inv_du.sum(axis=1)[:,None,:], inv_du), axis=1)
+    corner_force = -(determinant/2)[:,None,None] * (grad_shape @ first_piola.transpose(0,2,1))
+    if not np.isfinite(corner_force).all():
+        raise ValueError("nonfinite membrane force")
     area_ratio = np.sqrt(np.linalg.det(metric))
     current = (fg @ second_piola @ fg.transpose(0,2,1))/area_ratio[:,None,None]
     if not np.isfinite(current).all() or not np.isfinite(second_piola).all():
@@ -133,8 +143,54 @@ def metric_response(uv, local_faces, posed_vertices, law: MembraneLaw):
                   and np.all(np.abs(cosine) <= law.max_abs_cosine))
     return {"stretch":stretch,"cosine":cosine,"energy_j":energy,
             "second_piola_n_per_m":second_piola,
+            "first_piola_n_per_m":first_piola,
+            "internal_corner_force_n":corner_force,
             "current_line_force_n_per_m":current,
             "admissible":bool(admissible)}
+
+
+def assemble_internal_force(local_faces, corner_force, vertex_count):
+    """Scatter signed work-conjugate corner forces onto actual material nodes.
+
+    Repeated vertices across incident triangles are summed. Seam contact
+    requires an explicit constraint/reaction model; never merge merely
+    spatially coincident nodes here.
+    """
+    faces = np.asarray(local_faces)
+    forces = np.asarray(corner_force, dtype=float)
+    if (not isinstance(vertex_count, (int, np.integer)) or vertex_count <= 0
+            or faces.ndim != 2 or faces.shape[1] != 3 or faces.dtype.kind not in "iu"
+            or not len(faces) or faces.min() < 0 or faces.max() >= vertex_count
+            or forces.shape != (*faces.shape, 3) or not np.isfinite(forces).all()):
+        raise ValueError("invalid membrane force incidence")
+    result = np.zeros((vertex_count, 3))
+    np.add.at(result, faces.ravel(), forces.reshape(-1,3))
+    if not np.isfinite(result).all():
+        raise ValueError("nonfinite assembled force")
+    return result
+
+
+def equilibrium_residual(internal_n, applied_n, free_mask):
+    """Force-balance residual at FREE Cartesian degrees of freedom.
+
+    Applied forces must include any independently solved external/contact
+    reactions. Constrained residual is a reaction demand, not a free force.
+    No claim of existence, contact feasibility, or nonlinear convergence.
+    """
+    internal = np.asarray(internal_n, dtype=float)
+    applied = np.asarray(applied_n, dtype=float)
+    free = np.asarray(free_mask)
+    if (internal.ndim != 2 or internal.shape[1] != 3 or not len(internal)
+            or applied.shape != internal.shape or free.shape != internal.shape
+            or free.dtype.kind != "b" or not np.isfinite(internal).all()
+            or not np.isfinite(applied).all()):
+        raise ValueError("invalid equilibrium inputs")
+    net = internal + applied
+    if not np.isfinite(net).all():
+        raise ValueError("nonfinite balance")
+    return {"free_residual_n":np.where(free, net, 0.),
+            "constraint_reaction_demand_n":np.where(free, 0., -net),
+            "max_free_component_n":float(np.max(np.abs(net[free]))) if np.any(free) else None}
 
 
 def evaluate_domain(domain: CutDomain, motions, weights, law_for_chart,
