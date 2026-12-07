@@ -74,7 +74,10 @@ def capture_response(body, payload, *, max_rows=512):
         rows.append(torch.cat([g.detach().reshape(-1) for g in grad.values()]).cpu().numpy())
     jacobian = np.asarray(rows, dtype=float)
     k = parameters["betas"].numel()
-    return profile_shape_jacobian(jacobian[:, :k], jacobian[:, k:])
+    # Respect the source precision before interpreting near-null singular values.
+    threshold = max(1e-10, 100 * float(torch.finfo(body.dtype).eps))
+    return profile_shape_jacobian(jacobian[:, :k], jacobian[:, k:],
+                                  rank_relative_threshold=threshold)
 
 
 def inspect(body, payload, initial=None, *, profile=False, max_rows=512):
