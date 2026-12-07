@@ -195,8 +195,7 @@ def exact_cut_family(internal_edges, *, max_edges=12):
         yield from combinations(edges,k)
 
 
-def select_cut_domain(vertices, faces, candidates, forbidden_edges,
-                      evaluate: Callable[[CutDomain], float | None]):
+def _select_cut_domain(vertices, faces, candidates, forbidden_edges, evaluate, score_of):
     """Choose among actual materialized candidates, not topology scores alone.
 
     The caller supplies conservative prohibited FOOTPRINT edges over admitted
@@ -219,14 +218,33 @@ def select_cut_domain(vertices, faces, candidates, forbidden_edges,
         if not all(chart.is_disk for chart in domain.charts):
             evaluated.append((cut, None, "not_disk_chart"))
             continue
-        score = evaluate(domain)
-        if score is None:
+        payload = evaluate(domain)
+        if payload is None:
             evaluated.append((cut, None, "evaluation_refused"))
             continue
+        score = score_of(payload)
         if not np.isfinite(score) or score < 0:
             raise ValueError("invalid evaluated objective")
         evaluated.append((cut, float(score), "evaluated"))
         key = (float(score), cut)
         if best is None or key < best[0]:
-            best = (key, domain)
+            best = (key, domain, payload)
     return best, evaluated
+
+
+def select_cut_domain(vertices, faces, candidates, forbidden_edges,
+                      evaluate: Callable[[CutDomain], float | None]):
+    """Legacy scalar evaluator: preserve the existing selected-pair API."""
+    best, compared = _select_cut_domain(
+        vertices, faces, candidates, forbidden_edges, evaluate, lambda x: x)
+    return (None if best is None else best[:2]), compared
+
+
+def select_cut_domain_result(vertices, faces, candidates, forbidden_edges, evaluate):
+    """Keep the actual winning evaluation, rather than re-solving it later.
+
+    A repeated callback may produce another chart/material state with the
+    same scalar objective. The selected payload is part of the result.
+    """
+    return _select_cut_domain(vertices, faces, candidates, forbidden_edges,
+                              evaluate, lambda x: x["score_j"])
