@@ -182,7 +182,7 @@ class FullSuitPartitioner:
         self, vertices, faces, motions, weights, candidates, forbidden_edges,
         law_for_chart, *, seam_weight_j_per_m, max_relative_seam_mismatch,
         material_id="diagnostic_membrane", chart_geometry=None,
-        response_admissible=None,
+        response_admissible=None, process_evaluate=None,
     ):
         """Whole-domain alternative to named region partitioning.
 
@@ -201,7 +201,22 @@ class FullSuitPartitioner:
                       chart_geometry=chart_geometry,response_admissible=response_admissible)
 
         def evaluate(domain):
-            return evaluate_domain(domain,motions,weights,law_for_chart,**policy)
+            result = evaluate_domain(domain,motions,weights,law_for_chart,**policy)
+            if result is None or process_evaluate is None:
+                return result
+            process = process_evaluate(material_id,domain,result)
+            if process is None:
+                return None
+            # The producer supplies machine feasibility and an explicitly
+            # objective-scaled nonnegative cost in joule-equivalent units.
+            cost = float(process["objective_cost_j"])
+            if not np.isfinite(cost) or cost < 0:
+                raise ValueError("invalid manufacturing objective cost")
+            score = result["score_j"] + cost
+            if not np.isfinite(score):
+                raise ValueError("nonfinite joint design objective")
+            return {**result,"mechanical_seam_score_j":result["score_j"],
+                    "score_j":score,"process_evaluation":process}
 
         best, comparisons = select_cut_domain_result(xyz,tri,candidates,forbidden_edges,evaluate)
         if best is None:
@@ -243,7 +258,7 @@ class FullSuitPartitioner:
     def partition_from_design_candidates(
         self, vertices, faces, motions, weights, cuts, forbidden_edges,
         designs, *, seam_weight_j_per_m, max_relative_seam_mismatch,
-        response_admissible,
+        response_admissible, process_evaluate=None,
     ):
         """Evaluate a whole-domain finite joint cut/material/rest-metric family.
 
@@ -275,7 +290,7 @@ class FullSuitPartitioner:
                 seam_weight_j_per_m=seam_weight_j_per_m,
                 max_relative_seam_mismatch=max_relative_seam_mismatch,
                 material_id=name,chart_geometry=geometry,
-                response_admissible=response_admissible)
+                response_admissible=response_admissible,process_evaluate=process_evaluate)
             comparisons.append((name,report["comparisons"]))
             if pattern is None:
                 continue
@@ -289,6 +304,7 @@ class FullSuitPartitioner:
         return pattern,{**report,"selected_material_design":key[1],
                         "joint_comparisons":comparisons,
                         "demand_gate_supplied":response_admissible is not None,
+                        "process_evaluator_supplied":process_evaluate is not None,
                         "claim":"finite joint design comparison; no contact or manufacturing promotion"}
 
 
