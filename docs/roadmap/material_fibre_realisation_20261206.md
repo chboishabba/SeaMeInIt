@@ -1,5 +1,8 @@
 # Material-fibre and morphology realization — 2026-12-06
 
+**Controlling product specification:** [Three-result product contract](three_result_product_contract.md). It reconciles the original design archives with the three independent results. The phase ledger below is implementation/evidence status, not a replacement for the product contract.
+
+
 ## Actual source evidence
 
 SMII source commit: b1acb2bb3d605faa82c898529bb089f392ff2299.
