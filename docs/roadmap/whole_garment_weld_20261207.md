@@ -354,3 +354,90 @@ consumers to actual motion/history, candidate process and final CAD
 geometry without double-counting mechanical energy. G9 fabrication,
 physical wear, heat, fatigue and safety remain unpaid.
 No Agda kernel, complete package, CI, merge, SLR or physical acceptance.
+
+
+## 2026-12-07 — admitted ROM histories feed actual sewn physical candidates
+
+Proof counterpart: DASHI #1578
+[updated P0 roadmap](https://github.com/chboishabba/dashi_agda/blob/7e225ee288f2eac2bda9f8bf69ae55123edaf623/Docs/roadmaps/SeaMeInItMorphologyHyperfabric20261206.md).
+JMD/DASHI owns the integration. Classical FEM, steady sheet conduction,
+domain decomposition, and conservative broad-phase distance bounds retain
+prior-art ownership. Existing three independent product results and
+G1–G9 remain the governing route, not a parallel architecture.
+
+- Original RomAggregation now retains the canonical basis digest (original
+  matrix_digest moved to basis.py, re-exported from pointwise_reduction).
+  history_physics.py binds complete original admitted ordinal/pose roster
+  including zero-weight histories, matches the actual basis, field measures
+  and declared source reference geometry hash, and retains actual,
+  reconstructed and absolute-error nodal demand values.
+- Explicit source history input contains cloth initial geometry, loads,
+  Boolean free DOFs, heat, temperature anchors, separator and optional
+  Cartesian contact lower bounds. This data is not inferred from ROM
+  coefficients or anatomical labels. A bijective source-to-sewn-node
+  mapping is required; nonbijective or incompatible candidate refuses,
+  without aborting the finite family. Solver and consumer readback
+  preserve the actual source ordering.
+- finite_demand_gate: conservative P1 temperature cap; explicit
+  source-face directional N/m resultant against upper nodal demand;
+  seam risk face/centroid bounding-ball separation from the actual sewn
+  segment with declared footprint radius. May overreject due to the broad
+  phase; no directed rounding, continuous-history or calibrated injury
+  claim. No contact pressure inferred from membrane line resultants.
+- evaluate_domain and FullSuitPartitioner now consume actual solved
+  per-history energy in the whole candidate, replacing rather than
+  double-counting prescribed-pose energy. Each geometry and material
+  candidate evaluated with its source-face law and design-specific
+  sheet conductance. All original admitted histories must converge
+  and pass hard demand, even at zero statistical weight. Add seam and
+  declared process cost once, before selection. Mandatory demand and
+  process callbacks on partition_from_rom_histories; selected source
+  demand/residual and assembled physical payload retained. Legacy
+  diagnostic path remains. The separate finite nonary compiler is
+  available but not automatically invoked as a continuous solver
+  initializer in this new route. Temperature-dependent face laws are
+  supported by the coupled solver itself; this entry point consumes
+  current static MembraneLaw assignments.
+
+### Executed local controls
+
+4 passed in 0.66s on exact committed reference test
+tests/smii/garment/test_history_physics_reference.py
+blob 89e48ce710cfa05161438c75389beb4a8badd48b, and exact committed
+history_physics.py blob 4c16422c72e071c2cedcdc41ab3daabb2c2a70e2,
+membrane_equilibrium.py blob 85c5b11449c200e60b70f44266541a3b24a1f808.
+Isolated namespace with matching joint_metric (blob
+f6138e98d12a74d275fd0bc9babe6b01e5e2d14a) extracts:
+MembraneLaw/metric_response/force/balance 7501 chars FNV32 509f838f;
+planar_embedding/evaluate_domain 7026 chars FNV32 691dcaad.
+separator_design.py blob a4fd10add32ec51c6b6c5990570f489f592560be:
+thermal_face_matrix, solve_thermal_separator, welded_cut_incidence,
+solve_coupled_cut, 9586 chars FNV32 827e3d4f. Canonical matrix_digest
+function reproduced from original basis.py. Fixture supplies explicit
+SimpleNamespace ROM roster and cut charts, not complete ROM/mesh
+producer or FullSuitPartitioner.
+
+Two admitted history IDs share the same pose name but different
+ordinals/weights 1,0; same geometry and physical boundary conditions.
+All-clear sewn case solves; zero-weight risk history disqualifies sewn
+candidate while uncut candidate passes. Deliberately permuted source
+ordering recovered. Wrong basis, missing zero-weight history, mismatched
+source carrier, ambiguous unwelded assembly and zero-step solve refused.
+Actual solved energy 0.001383679861952214 J, source x_2=1.0278951754533996 m,
+T_2=310.4203462241005 K, free force 9.608940954031198e-8 N, heat 0 W.
+All-clear sewn objective 0.28422639233657127 J includes seam
+0.28284271247461906 J exactly once. Legacy prescribed-pose path
+remains valid. Directional and temperature gates tested separately.
+These are finite synthetic controls, not human fit, material coupon,
+whole-production acceptance or continuous bounds.
+
+Real producer-to-pattern tests committed in
+tests/smii/garment/test_history_physics.py (26a5d9d9), not executed in
+full package. Actual G1/G2 personal baseline and G4 motion acquisition
+remain open; G3 common-refinement transport across remeshes and distinct
+body/cloth carriers, G5 actual physical boundary-condition/demand source,
+G6 scalable nonary/Schur refinement, G7 true seam chains and allowance,
+G8 general contact, friction, bending, compliance and empirical
+constitutive/process calibration, G9 production export and physical
+acceptance remain. No new CI, SLR dependency, merge, kernel or hardware
+execution.
