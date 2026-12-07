@@ -190,3 +190,48 @@ def test_spatial_weave_rejects_nonphysical_or_incomplete_controls():
         SpatialWeaveControl([.1,.4],[.2,.3],warp_feed_tension_n=[[1.,-1.],[1.,1.]])
     with pytest.raises(ValueError,match="do not cover"):
         SpatialWeaveControl([.1,.4],[.2,.3]).check_patch(2,2,.6,.5)
+
+
+def test_membrane_resultant_energy_derivative_and_objectivity():
+    uv=np.array([[0.,0.],[1.,0.],[0.,1.]])
+    faces=np.array([[0,1,2]])
+    stretch=1.2
+    def pose(s):
+        return np.array([[0.,0.,0.],[s,0.,0.],[0.,1.,0.]])
+    a=metric_response(uv,faces,pose(stretch),law())
+    e=(stretch**2-1)/2
+    assert a["second_piola_n_per_m"][0,0,0]==pytest.approx(4*e)
+    assert a["current_line_force_n_per_m"][0,0,0]==pytest.approx(4*e*stretch)
+    h=1e-6
+    ep=metric_response(uv,faces,pose(stretch+h),law())["energy_j"][0]
+    em=metric_response(uv,faces,pose(stretch-h),law())["energy_j"][0]
+    assert (ep-em)/(2*h)==pytest.approx(.5*stretch*4*e,rel=1e-8)
+    rot=np.array([[0.,0.,-1.],[0.,1.,0.],[1.,0.,0.]])
+    b=metric_response(uv,faces,pose(stretch)@rot.T,law())
+    np.testing.assert_allclose(b["energy_j"],a["energy_j"])
+    np.testing.assert_allclose(b["current_line_force_n_per_m"],
+        rot@a["current_line_force_n_per_m"]@rot.T)
+
+
+def test_joint_design_rejects_cheaper_insufficient_response():
+    from smii.garment.full_suit_partition import FullSuitPartitioner
+    v=np.array([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]])
+    f=np.array([[0,1,2]])
+    moved=v.copy()
+    moved[1,0]=1.2
+    rest=lambda _,chart: chart.vertices[:,:2]
+    soft=lambda *_: MembraneLaw(.1,.1,.1,0.,(.5,.5),(3.,3.),.99)
+    stiff=lambda *_: law()
+    family=[("soft",soft,rest),("stiff",stiff,rest)]
+    def demand(cid,chart,pose_id,response):
+        return pose_id==0 or np.all(response["current_line_force_n_per_m"][:,0,0]>.5)
+    pattern,report=FullSuitPartitioner().partition_from_design_candidates(
+        v,f,[v,moved],[1.,0.],[()],[],family,
+        seam_weight_j_per_m=1.,max_relative_seam_mismatch=.01,
+        response_admissible=demand)
+    assert pattern is not None
+    assert report["selected_material_design"]=="stiff"
+    assert report["promotion"]==0 and report["demand_gate_supplied"]
+    assert report["joint_comparisons"][0][1][0][2]=="evaluation_refused"
+    assert report["evaluation"]["movement_face_energy_j"][0][1,0]==0.
+    assert report["evaluation"]["movement_face_response"][0][1]["current_line_force_n_per_m"][0,0,0]>.5
