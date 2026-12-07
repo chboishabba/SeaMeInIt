@@ -208,7 +208,7 @@ class FullSuitPartitioner:
             result = evaluate_domain(domain,motions,weights,law_for_chart,**policy)
             if result is None or process_evaluate is None:
                 return result
-            process = process_evaluate(material_id,domain,deepcopy(result))
+            process = process_evaluate(material_id,deepcopy(domain),deepcopy(result))
             if process is None:
                 return None
             # The producer supplies machine feasibility and an explicitly
@@ -339,13 +339,19 @@ class FullSuitPartitioner:
         bound=bind_rom_histories(aggregation,projector,source_histories,
                                  required_fields,len(vertices),source_carrier_sha256=carrier_digest(vertices,faces))
         evaluate=history_evaluator(bound,history_gate,conductance_for_design,solver_policy)
-        return self.partition_from_design_candidates(
+        pattern,report=self.partition_from_design_candidates(
             vertices,faces,[row.xyz_m for row in bound],
             [row.weight for row in bound],cuts,forbidden_edges,designs,
             seam_weight_j_per_m=seam_weight_j_per_m,
             max_relative_seam_mismatch=max_relative_seam_mismatch,
             response_admissible=None,process_evaluate=process_evaluate,
             assembled_evaluate=evaluate)
+        return pattern,{**report,"history_gate_supplied":True,
+            "source_carrier_sha256":carrier_digest(vertices,faces),
+            "basis_matrix_sha256":aggregation.basis_matrix_sha256,
+            "admitted_history_demand":tuple({"ordinal":r.ordinal,"pose_id":r.pose_id,
+                "weight":r.weight,"fields":{k:dict(v) for k,v in r.demand.items()}}
+                for r in bound)}
 
 
 def save_full_suit_pattern(
