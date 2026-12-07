@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import hashlib
 from typing import Callable
 import numpy as np
+from .spatial_weave import SpatialWeaveControl
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,7 @@ class WeavePatch:
     chart_sha256: str | None = None
     crossing_uv_m: np.ndarray | None = None
     grain_angle_rad: float | None = None
+    spatial_control: SpatialWeaveControl | None = None
 
     def __post_init__(self):
         c = np.asarray(self.crossings)
@@ -59,6 +61,9 @@ class WeavePatch:
             a.setflags(write=False)
             object.__setattr__(self,name,a)
 
+
+        if self.spatial_control is not None:
+            self.spatial_control.check_patch(rows, cols, self.width_m, self.length_m)
 
         if self.crossing_uv_m is not None:
             xy = np.asarray(self.crossing_uv_m,dtype=float)
@@ -91,6 +96,10 @@ class WeavePatch:
             "warp_transition_counts": np.count_nonzero(c[1:] != c[:-1],axis=0),
             "weft_transition_counts": np.count_nonzero(c[:,1:] != c[:,:-1],axis=1),
             "areal_density_kg_m2": self.density_kg_m2,
+            "local_warp_density_per_m": (None if self.spatial_control is None else
+                                        1. / self.spatial_control.warp_cell_widths_m),
+            "local_weft_density_per_m": (None if self.spatial_control is None else
+                                        1. / self.spatial_control.weft_cell_lengths_m),
         }
 
     def check_chart(self, source_face_ids):
@@ -125,7 +134,8 @@ def chart_digest(chart, uv_m):
 
 def bind_weave_rectangle(chart, uv_m, crossings, *, origin_m, width_m, length_m,
                          grain_angle_rad, warp_lengths_m,weft_lengths_m,
-                         warp_linear_density_kg_m,weft_linear_density_kg_m):
+                         warp_linear_density_kg_m,weft_linear_density_kg_m,
+                         spatial_control=None):
     """Map an actual physical warp/weft rectangle onto the selected cut chart.
 
     A rectangle is one accessible finite patch, not a requirement on the
@@ -152,8 +162,13 @@ def bind_weave_rectangle(chart, uv_m, crossings, *, origin_m, width_m, length_m,
     if not boundary.covers(patch):
         raise ValueError("weave rectangle is outside selected chart")
     rows,cols=mask.shape
-    xy=np.asarray([[origin+warp*((r+.5)*length_m/rows)
-                    +weft*((c+.5)*width_m/cols) for c in range(cols)] for r in range(rows)])
+    if spatial_control is None:
+        row_centres=(np.arange(rows)+.5)*length_m/rows
+        col_centres=(np.arange(cols)+.5)*width_m/cols
+    else:
+        spatial_control.check_patch(rows,cols,width_m,length_m)
+        row_centres,col_centres=spatial_control.centres()
+    xy=origin+row_centres[:,None,None]*warp+col_centres[None,:,None]*weft
     triangle=uv[chart.faces]
     mat=np.stack((triangle[:,1]-triangle[:,0],triangle[:,2]-triangle[:,0]),axis=-1)
     inverses=np.linalg.inv(mat)
@@ -177,7 +192,7 @@ def bind_weave_rectangle(chart, uv_m, crossings, *, origin_m, width_m, length_m,
     return WeavePatch(mask,source,bary,warp_lengths_m,weft_lengths_m,
                       warp_linear_density_kg_m,weft_linear_density_kg_m,
                       width_m*length_m,width_m,length_m,chart_digest(chart,uv),
-                      xy,float(grain_angle_rad))
+                      xy,float(grain_angle_rad),spatial_control)
 
 
 def verify_bound_chart(patch,chart,uv_m):
