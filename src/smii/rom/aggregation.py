@@ -8,7 +8,7 @@ from typing import Any, Iterable, Mapping, MutableMapping, Sequence
 
 import numpy as np
 
-from .basis import ArrayLike, KernelProjector
+from .basis import ArrayLike, KernelProjector, matrix_digest
 from .gates import GateReason, RomGate
 
 
@@ -105,6 +105,7 @@ class RomAggregation:
     edges: Sequence[tuple[int, int]] | None
     movement_terms: Mapping[str, tuple[MovementTerm, ...]] = field(default_factory=dict)
     rejected_movements: tuple[tuple[int, str, tuple[str, ...]], ...] = ()
+    basis_matrix_sha256: str | None = None
 
 
 def _init_accumulators(count: int, field_names: Sequence[str]) -> MutableMapping[str, dict[str, np.ndarray]]:
@@ -372,4 +373,5 @@ def aggregate_fields(
         edges=tuple(edges) if edges else None,
         movement_terms={name: tuple(terms) for name, terms in movement_terms.items()},
         rejected_movements=tuple(rejected_movements),
+        basis_matrix_sha256=matrix_digest(projector.basis.matrix),
     )
