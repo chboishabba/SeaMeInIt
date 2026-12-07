@@ -151,10 +151,15 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
                 or not np.allclose(weights,np.array([b.weight for b in bound])/sum(b.weight for b in bound),
                                    rtol=1e-12,atol=0)):
             raise ValueError("physical evaluation lost original admitted histories")
-        assembly=welded_cut_incidence(domain,uv)
-        order=assembly_source_order(domain,assembly,len(bound[0].xyz_m))
+        try:
+            assembly=welded_cut_incidence(domain,uv)
+            order=assembly_source_order(domain,assembly,len(bound[0].xyz_m))
+        except ValueError:
+            # A candidate-specific incidence refusal must not abort the
+            # remaining finite cut/material family.
+            return None
         inverse=np.argsort(order)
-        conductivity=np.array(conductance_for_design(design_id,domain,tuple(a.copy() for a in uv),laws),
+        conductivity=np.array(conductance_for_design(design_id,deepcopy(domain),tuple(a.copy() for a in uv),laws),
                               dtype=float,copy=True)
         if (conductivity.shape!=(len(laws),) or not np.isfinite(conductivity).all()
                 or np.any(conductivity<=0)):
