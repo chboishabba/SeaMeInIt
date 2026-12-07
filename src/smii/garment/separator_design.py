@@ -191,27 +191,25 @@ def compile_nodal_design(uv, faces, candidates, laws, conductance, *,
                     remember(table,tuple((v,a[v]) for v in sep),cost,tuple(a.items()))
         else:
             children=[tables[p+(j,)] for j in range(9)]
-            for combo in product(*(tuple(t.values()) for t in children)):
-                tick()
-                a={}
-                compatible=True
-                for _,trace,_ in combo:
-                    for v,index in trace:
-                        if v in a and a[v]!=index:
-                            compatible=False
-                            break
-                        a[v]=index
-                    if not compatible:
-                        break
-                if compatible:
-                    # The DP owns the total; compiler uses it only to prune
-                    # equivalent boundary states, never to mix incompatible ones.
-                    total=sum((v[0] for v in combo),Fraction(0))
-                    state=tuple((v,a[v]) for v in sep)
-                    key=code(state)
-                    if key not in table or total<table[key][0]:
-                        option=InterfaceOption(key,Fraction(0),(),tuple(v[2].state for v in combo))
-                        table[key]=(total,state,option)
+            def join(j, a, combo):
+                if j==9:
+                    yield a,combo
+                    return
+                for row in children[j].values():
+                    tick()
+                    _,trace,_=row
+                    if any(v in a and a[v]!=index for v,index in trace):
+                        continue
+                    yield from join(j+1,{**a,**dict(trace)},combo+(row,))
+            for a,combo in join(0,{},()):
+                # The DP owns the total; the compiler discards only dominated
+                # equivalent separator states after an exact compatibility join.
+                total=sum((v[0] for v in combo),Fraction(0))
+                state=tuple((v,a[v]) for v in sep)
+                key=code(state)
+                if key not in table or total<table[key][0]:
+                    option=InterfaceOption(key,Fraction(0),(),tuple(v[2].state for v in combo))
+                    table[key]=(total,state,option)
         tables[p]=table
         options[p]=tuple(v[2] for v in table.values())
     plan=solve_interface_tree(options,root_state=code(()))
