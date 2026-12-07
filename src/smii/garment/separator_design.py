@@ -338,3 +338,57 @@ def compile_welded_cut_design(domain, uv_by_chart, partition_uv, candidates,
         return None
     return {**result,"assembly":assembly,
             "chart_states":tuple(result["state"][m] for m in assembly["chart_to_assembly"])}
+
+
+def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
+                      applied_n, free_mask, fixed_k, heat_w, separator, *,
+                      max_coupling_steps=20, thermal_tolerance_w=1e-8,
+                      force_tolerance_n=1e-7, membrane_steps=500,
+                      lower_bound_m=None):
+    """Staggered steady conduction and membrane solve on the SAME sewn nodes.
+
+    Temperature-dependent face laws are evaluated at the actual nodal
+    temperatures. Final thermal and mechanical residuals are evaluated at
+    the SAME final geometry and temperature, not stale alternating states.
+    A bounded failure remains nonconverged. No transient heat, general body
+    collision, friction or stability/global minimum claim.
+    """
+    from .membrane_equilibrium import solve_membrane_equilibrium
+    assembly=welded_cut_incidence(domain,uv_by_chart)
+    faces=assembly["faces"]
+    x=np.array(initial_xyz,dtype=float,copy=True)
+    if (x.shape!=(assembly["node_count"],3) or len(laws)!=len(faces)
+            or type(max_coupling_steps) is not int or max_coupling_steps<1
+            or type(membrane_steps) is not int or membrane_steps<0
+            or not np.isfinite([thermal_tolerance_w,force_tolerance_n]).all()
+            or min(thermal_tolerance_w,force_tolerance_n)<=0):
+        raise ValueError("invalid coupled solver policy or assembly")
+    def material(t):
+        return tuple(law(t[face].copy()) if callable(law) else law
+                     for face,law in zip(faces,laws))
+    def thermal(y):
+        return solve_thermal_separator(y,faces,conductance,fixed_k,heat_w,separator)
+    def mechanical(y,t,steps):
+        return solve_membrane_equilibrium(None,faces,y,material(t),applied_n,free_mask,
+            face_rest_uv=assembly["face_rest_uv"],lower_bound_m=lower_bound_m,
+            tolerance_n=force_tolerance_n,max_steps=steps)
+    thermal_result=thermal(x)
+    history=[]
+    converged=False
+    for _ in range(max_coupling_steps):
+        m=mechanical(x,thermal_result["temperature_k"],membrane_steps)
+        x=m["xyz_m"]
+        thermal_result=thermal(x)
+        verified=mechanical(x,thermal_result["temperature_k"],0)
+        heat_error=float(np.max(np.abs(thermal_result["free_residual_w"])))
+        force_error=verified["balance"]["max_free_component_n"]
+        history.append((force_error,heat_error))
+        if verified["converged"] and heat_error<=thermal_tolerance_w:
+            converged=True
+            break
+    return {"xyz_m":x,"thermal":thermal_result,"mechanical":verified,
+            "converged":converged,"coupling_residual_history":tuple(history),
+            "assembly":assembly,"promotion":0,
+            "chart_xyz_m":tuple(x[m] for m in assembly["chart_to_assembly"]),
+            "chart_temperature_k":tuple(thermal_result["temperature_k"][m]
+                                        for m in assembly["chart_to_assembly"])}
