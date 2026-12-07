@@ -49,11 +49,17 @@ The tracked v3240 and v9438 blobs are not equivalent up to scale or rigid
 orientation: area-normalized covariance trace ratios .363149 and .620986,
 and ~211x stored largest-span difference. The old tracked fit parameters
 are implausible. Do not register those as an admitted A/B pair or reuse
-the historical v3240 path as a promoted body. Proof source and native
-SLR barycentric/residual transport are written on dedicated draft PRs;
-SMII ingress is glue. Independent tracked-byte morphology measurements
-ran; Agda kernel, native execution, fresh licensed-body/CAD and physical
+the historical v3240 path as a promoted body. DASHI owns the proof source and SMII owns barycentric/residual geometry;
+SLR PR #87 is closed unmerged. Independent tracked-byte morphology
+measurements ran; Agda checking, actual licensed-body/CAD and physical
 acceptance remain distinct obligations.
+
+2026-12-07: the existing PR #71 multiview referee is reconciled with the
+actual disconnected production reprojection gradient. Functional provider,
+data-gradient probes, neutral reference, pointwise shape/nuisance readback
+and movement attribution are committed on PR #77 with proof source on
+DASHI #1578. Ten focused numerical controls executed; real asset and full
+integration acceptance remain outstanding. See linked phase ledger.
 
 ## Priority Order
 
