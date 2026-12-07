@@ -178,6 +178,73 @@ class FullSuitPartitioner:
         return pattern, diagnostics
 
 
+    def partition_from_cut_candidates(
+        self, vertices, faces, motions, weights, candidates, forbidden_edges,
+        law_for_chart, *, seam_weight_j_per_m, max_relative_seam_mismatch,
+        material_id="diagnostic_membrane",
+    ):
+        """Whole-domain alternative to named region partitioning.
+
+        Candidates can come from the existing BT369 partition/cut trees or
+        the bounded exact oracle. No prescribed number of regions. This
+        emits an inspectable FullSuitPattern, never Gate-7 authority.
+        """
+        from .cut_domain import incidence, select_cut_domain
+        from .joint_metric import evaluate_domain
+        from .pattern_model import GarmentRegion, SeamSide, SeamConnection, BoundaryKind
+
+        xyz = np.asarray(vertices,dtype=float)
+        tri = np.asarray(faces)
+        policy = dict(seam_weight_j_per_m=seam_weight_j_per_m,
+                      max_relative_seam_mismatch=max_relative_seam_mismatch)
+
+        def evaluate(domain):
+            return evaluate_domain(domain,motions,weights,law_for_chart,**policy)
+
+        def score(domain):
+            value = evaluate(domain)
+            return None if value is None else value["score_j"]
+
+        best, comparisons = select_cut_domain(xyz,tri,candidates,forbidden_edges,score)
+        if best is None:
+            return None, {"promotion":0,"comparisons":comparisons,
+                          "blocker":"no_feasible_evaluated_candidate"}
+        key, domain = best
+        result = evaluate(domain)
+        if result is None or result["score_j"] != key[0]:
+            raise ValueError("selected candidate evaluation is not reproducible")
+        charts = []
+        regions = []
+        for cid, (chart,uv) in enumerate(zip(domain.charts,result["uv_m"])):
+            name = f"derived_{cid}"
+            ids = np.asarray(chart.source_face_ids,dtype=np.int64)
+            regions.append(GarmentRegion(name,ids,material_id,(0.,0.,0.)))
+            charts.append(PatternChart(
+                name,name,ids,uv*1000.,chart.faces,
+                tuple(np.asarray(loop,dtype=np.int64) for loop in chart.boundary_cycles),
+                chart.source_vertex_ids,
+            ))
+        seams = []
+        boundaries = {}
+        for e,sides in domain.seam_pairs.items():
+            local = []
+            for i,(cid,a,b,_) in enumerate(sides):
+                source = tuple(int(x) for x in domain.charts[cid].source_vertex_ids[[a,b]])
+                local.append(SeamSide(charts[cid].chart_id,source,source,bool(i),(a,b)))
+            seam_id = f"edge_{e[0]}_{e[1]}"
+            seams.append(SeamConnection(seam_id,local[0],local[1],
+                self.config.allowance_mm,self.config.seam_type))
+            boundaries[seam_id] = BoundaryKind.SEAM
+        for e,rows in incidence(tri).items():
+            if len(rows)==1:
+                boundaries[f"opening_{e[0]}_{e[1]}"] = BoundaryKind.OPENING
+        pattern = FullSuitPattern(_compute_mesh_sha256(xyz,tri),tuple(regions),
+                                  tuple(charts),tuple(seams),boundaries)
+        return pattern, {"promotion":0,"selected_cut":key[1],
+                         "comparisons":comparisons,"evaluation":result,
+                         "claim":"diagnostic metric/cut realization, contact and manufacture not accepted"}
+
+
 def save_full_suit_pattern(
     pattern: FullSuitPattern,
     npz_path: Path | str,
