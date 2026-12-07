@@ -190,7 +190,7 @@ class FullSuitPartitioner:
         the bounded exact oracle. No prescribed number of regions. This
         emits an inspectable FullSuitPattern, never Gate-7 authority.
         """
-        from .cut_domain import incidence, select_cut_domain
+        from .cut_domain import incidence, select_cut_domain_result
         from .joint_metric import evaluate_domain
         from .pattern_model import GarmentRegion, SeamSide, SeamConnection, BoundaryKind
 
@@ -203,18 +203,11 @@ class FullSuitPartitioner:
         def evaluate(domain):
             return evaluate_domain(domain,motions,weights,law_for_chart,**policy)
 
-        def score(domain):
-            value = evaluate(domain)
-            return None if value is None else value["score_j"]
-
-        best, comparisons = select_cut_domain(xyz,tri,candidates,forbidden_edges,score)
+        best, comparisons = select_cut_domain_result(xyz,tri,candidates,forbidden_edges,evaluate)
         if best is None:
             return None, {"promotion":0,"comparisons":comparisons,
                           "blocker":"no_feasible_evaluated_candidate"}
-        key, domain = best
-        result = evaluate(domain)
-        if result is None or result["score_j"] != key[0]:
-            raise ValueError("selected candidate evaluation is not reproducible")
+        key, domain, result = best
         charts = []
         regions = []
         for cid, (chart,uv) in enumerate(zip(domain.charts,result["uv_m"])):
