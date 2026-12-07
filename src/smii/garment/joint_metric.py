@@ -5,7 +5,7 @@ a declared orthotropic Green-strain diagnostic, not contact or PPE validation.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, asdict
 import numpy as np
 from shapely.geometry import Polygon, Point, LineString
 
@@ -160,12 +160,13 @@ def evaluate_domain(domain: CutDomain, motions, weights, law_for_chart,
     charts_uv = []
     local_energy = []
     local_response = []
+    local_laws = []
     reflections = []
     for chart_id, chart in enumerate(domain.charts):
         if not chart.is_disk or max(chart.source_vertex_ids) >= motion.shape[1]:
             return None
         uv = (solve_sparse_lscm(chart.vertices, chart.faces) if chart_geometry is None
-              else np.asarray(chart_geometry(chart_id,chart),dtype=float))
+              else np.array(chart_geometry(chart_id,chart),dtype=float,copy=True))
         if uv.shape != (len(chart.vertices),2):
             return None
         if not np.isfinite(uv).all():
@@ -200,6 +201,8 @@ def evaluate_domain(domain: CutDomain, motions, weights, law_for_chart,
         charts_uv.append(uv)
         local_energy.append(np.stack(terms))
         local_response.append(tuple(responses))
+        local_laws.append((asdict(law),) if isinstance(law,MembraneLaw)
+                          else tuple(asdict(item) for item in law))
         reflections.append(reflected)
     seam_length = 0.
     mismatches = {}
@@ -219,6 +222,7 @@ def evaluate_domain(domain: CutDomain, motions, weights, law_for_chart,
     return {"score_j":score,"uv_m":tuple(charts_uv),
             "movement_face_energy_j":tuple(local_energy),
             "movement_face_response":tuple(local_response),
+            "chart_material_laws":tuple(local_laws),
             "chart_reflections":tuple(reflections),"seam_mismatch":mismatches,
             "seam_length_m":seam_length,
             "claim":"evaluated membrane reference; no contact or manufacturing promotion"}
