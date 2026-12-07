@@ -285,3 +285,51 @@ __all__ = [
     "BT369SphereUnwrap",
     "unwrap_sphere_bt369",
 ]
+
+
+def fit_sphere_field_bt369(sample_sphere, depth, *, quantum, penalty, max_residual=None):
+    """Real adaptive refinement on the existing equal-area spherical carrier.
+
+    Scalar samples are quantized to the declared quantum; the finite tree
+    objective and residual cap use integer code units. This is independent
+    from the legacy per-pixel depth heuristic and does not flatten a mesh.
+    """
+    from .triadic_field import fit_triadic, reopen_residual
+
+    if type(depth) is not int or not 0 <= depth <= 5:
+        raise ValueError("depth must be an integer in 0..5")
+    if not np.isfinite(quantum) or quantum <= 0:
+        raise ValueError("positive finite quantization required")
+    n = 3**depth
+    samples = []
+    codes = []
+    for r in range(n):
+        row = []
+        code_row = []
+        for c in range(n):
+            v = _as_value(sample_sphere(_equal_area_xyz((c+.5)/n,(r+.5)/n)))
+            if len(v) != 1:
+                raise ValueError("scalar field required; retain separate field channels")
+            x = float(v[0])
+            ratio = x/quantum
+            if not np.isfinite(ratio):
+                raise ValueError("nonfinite quantized sample")
+            row.append(x)
+            code_row.append(round(ratio))
+        samples.append(row)
+        codes.append(code_row)
+    fit = fit_triadic(codes,penalty,max_residual=max_residual)
+    decoded = np.asarray(fit.decode(),dtype=float)*quantum
+    actual = np.asarray(samples)
+    if not np.isfinite(decoded).all():
+        raise ValueError("nonfinite decoded field")
+    residual = actual-decoded
+    return {
+        "fit":fit, "sample_codes":codes, "decoded":decoded,
+        "code_residual":reopen_residual(codes,fit),
+        "sample_residual":residual,
+        "sample_mse":float(np.mean(residual**2)),
+        "sample_linf":float(np.max(np.abs(residual))),
+        "cell_area_sr":4*pi/(n*n),
+        "claim":"finite equal-area sample optimization; no continuous or garment authority",
+    }

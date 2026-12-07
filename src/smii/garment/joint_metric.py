@@ -1,0 +1,197 @@
+"""Numerical whole-domain metric/material reference for cut candidate search.
+
+Uses the existing LSCM backend on actual cut corners. The membrane model is
+a declared orthotropic Green-strain diagnostic, not contact or PPE validation.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import numpy as np
+from shapely.geometry import Polygon, Point, LineString
+
+from .chart_unwrap import solve_sparse_lscm
+from .cut_domain import CutChart, CutDomain
+
+
+@dataclass(frozen=True)
+class MembraneLaw:
+    # Effective extensional coefficients in N/m; not yarn Young modulus.
+    warp: float
+    weft: float
+    shear: float
+    coupling: float
+    min_stretch: tuple[float, float]
+    max_stretch: tuple[float, float]
+    max_abs_cosine: float
+    grain_angle_rad: float = 0.0
+
+    def __post_init__(self):
+        vals = [self.warp,self.weft,self.shear,self.coupling,
+                *self.min_stretch,*self.max_stretch,self.max_abs_cosine,self.grain_angle_rad]
+        if (not np.isfinite(vals).all()
+                or min(self.warp,self.weft,self.shear) <= 0
+                or abs(self.coupling) >= np.sqrt(self.warp)*np.sqrt(self.weft)
+                or len(self.min_stretch) != 2 or len(self.max_stretch) != 2
+                or any(a <= 0 or b < a for a,b in zip(self.min_stretch,self.max_stretch))
+                or not 0 <= self.max_abs_cosine < 1):
+            raise ValueError("invalid positive definite membrane law or strain limits")
+
+
+def planar_embedding(chart: CutChart, uv):
+    """Strict finite triangle-intersection referee (small reference domains).
+
+    Adjacent triangles may share precisely their declared common subface.
+    Positive area or disk topology alone cannot establish this.
+    """
+    uv = np.asarray(uv,dtype=float)
+    if not chart.is_disk or uv.shape != (len(chart.vertices),2) or not np.isfinite(uv).all():
+        return False
+    coords = uv[chart.faces]
+    a,b = coords[:,1]-coords[:,0],coords[:,2]-coords[:,0]
+    if np.any(a[:,0]*b[:,1]-a[:,1]*b[:,0] <= 0):
+        return False
+    boundary = Polygon(uv[list(chart.boundary_cycles[0])])
+    if not boundary.is_valid or boundary.area <= 0:
+        return False
+    polygons = [Polygon(t) for t in coords]
+    for i, p in enumerate(polygons):
+        if not p.is_valid or p.area <= 0:
+            return False
+        for j in range(i):
+            q = polygons[j]
+            inter = p.intersection(q)
+            common = sorted(set(chart.faces[i]).intersection(chart.faces[j]))
+            if len(common) == 0:
+                if not inter.is_empty:
+                    return False
+            elif len(common) == 1:
+                if not inter.equals(Point(uv[common[0]])):
+                    return False
+            elif len(common) == 2:
+                if not inter.equals(LineString(uv[common])):
+                    return False
+            else:
+                return False
+    return True
+
+
+def metric_response(uv, local_faces, posed_vertices, law: MembraneLaw):
+    """Return directional stretches, shear and membrane energy per face.
+
+    UV coordinates are physical unstressed material metres. Posed geometry
+    is a material correspondence, not a spatial nearest-neighbour mapping.
+    """
+    if not isinstance(law, MembraneLaw):
+        laws = tuple(law)
+        if len(laws) != len(local_faces) or not all(isinstance(x, MembraneLaw) for x in laws):
+            raise ValueError("expected a material law at every face")
+        parts = [metric_response(uv,local_faces[i:i+1],posed_vertices,x)
+                 for i,x in enumerate(laws)]
+        return {"stretch":np.concatenate([p["stretch"] for p in parts]),
+                "cosine":np.concatenate([p["cosine"] for p in parts]),
+                "energy_j":np.concatenate([p["energy_j"] for p in parts]),
+                "admissible":all(p["admissible"] for p in parts)}
+    u = np.asarray(uv,dtype=float)[local_faces]
+    p = np.asarray(posed_vertices,dtype=float)[local_faces]
+    du = np.stack((u[:,1]-u[:,0],u[:,2]-u[:,0]),axis=-1)
+    dx = np.stack((p[:,1]-p[:,0],p[:,2]-p[:,0]),axis=-1)
+    determinant = np.linalg.det(du)
+    if np.any(determinant <= 0) or not np.isfinite(dx).all():
+        raise ValueError("invalid material metric")
+    deformation = dx @ np.linalg.inv(du)
+    c,s = np.cos(law.grain_angle_rad),np.sin(law.grain_angle_rad)
+    grain = np.asarray([[c,-s],[s,c]])
+    fg = deformation @ grain
+    metric = fg.transpose(0,2,1) @ fg
+    if not np.isfinite(metric).all() or np.any(np.linalg.eigvalsh(metric)[:,0] <= 0):
+        raise ValueError("singular assembled metric")
+    stretch = np.sqrt(np.diagonal(metric,axis1=1,axis2=2))
+    cosine = metric[:,0,1] / (stretch[:,0]*stretch[:,1])
+    e0,e1 = (metric[:,0,0]-1)/2,(metric[:,1,1]-1)/2
+    engineering_shear = metric[:,0,1]
+    energy_density = .5*(law.warp*e0**2 + law.weft*e1**2
+                         + 2*law.coupling*e0*e1 + law.shear*engineering_shear**2)
+    energy = energy_density * determinant / 2
+    if not np.isfinite(energy).all() or np.any(energy < 0):
+        raise ValueError("nonfinite or negative membrane energy")
+    admissible = (np.all(stretch >= law.min_stretch)
+                  and np.all(stretch <= law.max_stretch)
+                  and np.all(np.abs(cosine) <= law.max_abs_cosine))
+    return {"stretch":stretch,"cosine":cosine,"energy_j":energy,
+            "admissible":bool(admissible)}
+
+
+def evaluate_domain(domain: CutDomain, motions, weights, law_for_chart,
+                    *, seam_weight_j_per_m, max_relative_seam_mismatch):
+    """Solve every chart, evaluate the same admitted motions, compare seam sides.
+
+    Returns None on geometric/material refusal. All admitted motions (even
+    zero task weight) participate in hard strain limits. Contact footprint
+    exclusions, assembly allowances and physical response remain independent.
+    The caller must supply valid material correspondence and source units.
+    """
+    motion = np.asarray(motions,dtype=float)
+    w = np.asarray(weights,dtype=float)
+    if (motion.ndim != 3 or motion.shape[2] != 3 or not len(motion)
+            or not np.isfinite(motion).all()
+            or w.shape != (len(motion),) or not np.isfinite(w).all()
+            or np.any(w < 0) or not np.isfinite(w.sum()) or w.sum() <= 0
+            or not np.isfinite([seam_weight_j_per_m,max_relative_seam_mismatch]).all()
+            or min(seam_weight_j_per_m,max_relative_seam_mismatch) < 0):
+        raise ValueError("invalid admitted motion family or cost policy")
+    w = w / w.sum()
+    charts_uv = []
+    local_energy = []
+    reflections = []
+    for chart_id, chart in enumerate(domain.charts):
+        if not chart.is_disk or max(chart.source_vertex_ids) >= motion.shape[1]:
+            return None
+        uv = solve_sparse_lscm(chart.vertices, chart.faces)
+        if not np.isfinite(uv).all():
+            return None
+        xyz = uv[chart.faces]
+        a,b = xyz[:,1]-xyz[:,0],xyz[:,2]-xyz[:,0]
+        signed = a[:,0]*b[:,1]-a[:,1]*b[:,0]
+        reflected = bool(np.all(signed < 0))
+        if reflected:
+            uv = uv.copy()
+            uv[:,1] *= -1
+        if not planar_embedding(chart,uv):
+            return None
+        law = law_for_chart(chart_id,chart,uv)
+        if not isinstance(law,MembraneLaw):
+            law = tuple(law)
+            if len(law) != len(chart.faces):
+                raise ValueError("material field must match ordered chart faces")
+        terms = []
+        for i, pose in enumerate(motion):
+            try:
+                result = metric_response(uv,chart.faces,pose[chart.source_vertex_ids],law)
+            except (ValueError,np.linalg.LinAlgError):
+                return None
+            if not result["admissible"]:
+                return None
+            terms.append(w[i]*result["energy_j"])
+        charts_uv.append(uv)
+        local_energy.append(np.stack(terms))
+        reflections.append(reflected)
+    seam_length = 0.
+    mismatches = {}
+    for e, sides in domain.seam_pairs.items():
+        lengths = [float(np.linalg.norm(charts_uv[c][a]-charts_uv[c][b]))
+                   for c,a,b,_ in sides]
+        if not min(lengths) > 0:
+            return None
+        mismatch = abs(lengths[0]-lengths[1])/max(lengths)
+        if mismatch > max_relative_seam_mismatch:
+            return None
+        seam_length += sum(lengths)/2
+        mismatches[e] = mismatch
+    score = float(sum(a.sum() for a in local_energy) + seam_weight_j_per_m*seam_length)
+    if not np.isfinite(score):
+        return None
+    return {"score_j":score,"uv_m":tuple(charts_uv),
+            "movement_face_energy_j":tuple(local_energy),
+            "chart_reflections":tuple(reflections),"seam_mismatch":mismatches,
+            "seam_length_m":seam_length,
+            "claim":"evaluated membrane reference; no contact or manufacturing promotion"}

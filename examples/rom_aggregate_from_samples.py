@@ -21,12 +21,15 @@ Outputs are written to `outputs/rom/` (ignored by git).
 from __future__ import annotations
 
 import argparse
+from dataclasses import asdict
 import hashlib
 import json
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
 import numpy as np
+
+from smii.rom.pointwise_reduction import reduction_payload
 
 from smii.rom import (
     KernelBasis,
@@ -85,7 +88,9 @@ def _load_samples(
             if str(name) not in fields:
                 fields.append(str(name))
         observations = entry.get("observations") if isinstance(entry.get("observations"), Mapping) else None
-        samples.append(RomSample(pose_id=pose_id, coeffs=coeffs, observations=observations))
+        samples.append(RomSample(pose_id=pose_id, coeffs=coeffs, observations=observations,
+                                 weight=float(entry.get("weight", 1.0)),
+                                 metadata=entry.get("metadata") or {}))
 
     return samples, edges, fields, meta
 
@@ -110,7 +115,7 @@ def _maybe_gate(manifest_path: Path | None) -> RomGate | None:
     return build_gate_from_manifest(manifest)
 
 
-def _save_diagnostics(aggregation_path: Path, aggregation) -> None:
+def _save_diagnostics(aggregation_path: Path, aggregation, projector=None) -> None:
     aggregation_path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "sample_count": aggregation.sample_count,
@@ -119,7 +124,7 @@ def _save_diagnostics(aggregation_path: Path, aggregation) -> None:
             "accepted": aggregation.rejection_report.accepted_samples,
             "rejected": aggregation.rejection_report.rejected_samples,
             "rejection_rate": aggregation.rejection_report.rejection_rate,
-            "reasons": [reason.__dict__ for reason in aggregation.rejection_report.reasons],
+            "reasons": [asdict(reason) for reason in aggregation.rejection_report.reasons],
         },
         "fields": {
             name: {
@@ -131,6 +136,8 @@ def _save_diagnostics(aggregation_path: Path, aggregation) -> None:
             for name, stats in aggregation.per_field.items()
         },
     }
+    if projector is not None:
+        payload["pointwise_reduction"] = reduction_payload(aggregation, projector)
     aggregation_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     print(f"Wrote aggregation summary to {aggregation_path}")
 
@@ -216,7 +223,21 @@ def _emit_rom_field_receipt(
     field_uniformity = _field_uniformity(peak_field)
 
     synthetic = bool(sample_meta.get("synthetic", False))
-    promotes = field_uniformity < 0.95 and (not synthetic or allow_synthetic_promotion)
+    mapping = sample_meta.get("mapping")
+    # New and historical sampler remaps must not authorize production merely
+    # because their reconstructed field is nonuniform. Other corpus providers
+    # retain their existing independent authority path.
+    mapping_ok = mapping is None or (
+        isinstance(mapping, Mapping)
+        and mapping.get("ordered_geometry_match") is True
+        and mapping.get("diagnostic_only") is False
+    )
+    if sample_meta.get("field_name") == "seam_sensitivity" and mapping is None and not synthetic:
+        mapping_ok = False
+    promotes = (
+        field_uniformity < 0.95 and mapping_ok
+        and (not synthetic or allow_synthetic_promotion)
+    )
     receipt = ROMFieldReceipt(
         basis_receipt_hash=_sha256_file(basis_receipt_path),
         samples_hash=_sha256_file(samples_path),
@@ -231,6 +252,7 @@ def _emit_rom_field_receipt(
         peak_pressure_percentile95=float(np.percentile(peak_field, 95)),
         field_uniformity=field_uniformity,
         synthetic=synthetic,
+        synthetic_promotion_acknowledged=bool(synthetic and allow_synthetic_promotion),
         promotion=1 if promotes else 0,
         blocked_consumers=[] if promotes else [],
     )
@@ -311,7 +333,7 @@ def _main(args: argparse.Namespace) -> None:
         diagnostics_top_k=args.top_k,
     )
     aggregation_summary_path = args.output_dir / "aggregation_summary.json"
-    _save_diagnostics(aggregation_summary_path, aggregation)
+    _save_diagnostics(aggregation_summary_path, aggregation, projector)
     fields_path = args.out_rom_fields or (args.output_dir / "rom_fields.npz")
     _save_rom_fields(fields_path, aggregation)
     _maybe_plot_hotspots(args.output_dir, aggregation)

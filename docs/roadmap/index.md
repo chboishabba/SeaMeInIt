@@ -1,5 +1,8 @@
 # SeaMeInIt Roadmap Index
 
+**Controlling product specification:** [Three-result product contract](three_result_product_contract.md). It reconciles the original design archives with the three independent results. The phase ledger below is implementation/evidence status, not a replacement for the product contract.
+
+
 Status reconciled: 2026-12-06 (implementation inventory; not a new physical validation run)
 
 This is the canonical roadmap entrypoint. Older roadmap notes remain useful as
@@ -49,6 +52,25 @@ readers also exist. See `docs/physical_rom_to_suit_closure.md` and
 `docs/adaptive_suit_deployment_closure.md`. Their existence does not certify a
 fabricated suit: assembly, measured wear/ROM residuals, hardware/controller tests,
 and a separate external deployment review remain evidence obligations.
+
+## Geometry-first material realization update (2026-12-06)
+
+See [actual morphology discrimination and whole-product frontier](material_fibre_realisation_20261206.md).
+The tracked v3240 and v9438 blobs are not equivalent up to scale or rigid
+orientation: area-normalized covariance trace ratios .363149 and .620986,
+and ~211x stored largest-span difference. The old tracked fit parameters
+are implausible. Do not register those as an admitted A/B pair or reuse
+the historical v3240 path as a promoted body. DASHI owns the proof source and SMII owns barycentric/residual geometry;
+SLR PR #87 is closed unmerged. Independent tracked-byte morphology
+measurements ran; Agda checking, actual licensed-body/CAD and physical
+acceptance remain distinct obligations.
+
+2026-12-07: the existing PR #71 multiview referee is reconciled with the
+actual disconnected production reprojection gradient. Functional provider,
+data-gradient probes, neutral reference, pointwise shape/nuisance readback
+and movement attribution are committed on PR #77 with proof source on
+DASHI #1578. Ten focused numerical controls executed; real asset and full
+integration acceptance remain outstanding. See linked phase ledger.
 
 ## Priority Order
 

@@ -384,8 +384,9 @@ def test_regression_diagnostics_warn_on_low_view_diversity() -> None:
     assert report["summary"]["reference_quality"]["image_count"] == 2
 
 
+@pytest.mark.parametrize("disconnect", [False, True])
 def test_reprojection_fit_emits_optimization_report(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, disconnect: bool
 ):
     torch = pytest.importorskip("torch")
 
@@ -484,6 +485,22 @@ def test_reprojection_fit_emits_optimization_report(
             if transl is not None:
                 self._transl = torch.as_tensor(transl, dtype=torch.float32)
 
+        def forward_parameters(self, parameters, **kwargs):
+            self._betas = parameters["betas"]
+            self._body_pose = parameters["body_pose"]
+            self._global_orient = parameters["global_orient"]
+            self._transl = parameters["transl"]
+            joints = self.joints()
+            # An asset-free analytic test map with independent body-block responses.
+            t = torch.linspace(0., 1., 22).reshape(1, 22, 1)
+            x = self._betas.mean(dim=1)[:, None, None] * t * .05
+            y = self._body_pose.mean(dim=1)[:, None, None] * t.square() * .1
+            z = self._global_orient.mean(dim=1)[:, None, None] * t * .03
+            if disconnect:
+                x = x.detach()
+            offsets = torch.cat((x + z, y - z, 0 * x), dim=2)
+            return SimpleNamespace(joints=joints + offsets)
+
         def joints(self):
             batch = self._betas.shape[0]
             joints = torch.zeros((batch, 22, 3), dtype=torch.float32)
@@ -526,6 +543,16 @@ def test_reprojection_fit_emits_optimization_report(
         ),
     )
 
+    if disconnect:
+        from smii.pipelines.differential_fit import DifferentialTransportError
+
+        with pytest.raises(DifferentialTransportError, match="absent for betas"):
+            regress_smplx_from_images(
+                [image_path], detector="bbox", refine_with_measurements=False,
+                fit_mode="auto", model_path=tmp_path,
+            )
+        return
+
     result = regress_smplx_from_images(
         [image_path],
         detector="bbox",
@@ -539,6 +566,11 @@ def test_reprojection_fit_emits_optimization_report(
     assert result.optimization_report is not None
     assert result.optimization_report["optimizer"] == "adam"
     assert result.optimization_report["mean_reprojection_rmse"] >= 0.0
+    assert result.optimization_report["image_gradient_max_abs"]["betas"] > 0
+    assert result.optimization_report["image_gradient_max_abs"]["body_pose"] > 0
+    assert len(result.optimization_report["differential_transport"]["initial"]["checks"]) == 6
+    np.testing.assert_array_equal(result.body_pose, np.zeros(63))
+    np.testing.assert_array_equal(result.transl, np.zeros(3))
 
 
 def test_reprojection_measurements_can_be_calibrated_against_bbox_anchor():

@@ -123,6 +123,7 @@ class SeamSide:
     source_edge_ids: tuple[int, ...]
     boundary_vertex_ids: tuple[int, ...]
     reversed: bool
+    local_half_edges: tuple[int, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -130,6 +131,7 @@ class SeamSide:
             "source_edge_ids": list(self.source_edge_ids),
             "boundary_vertex_ids": list(self.boundary_vertex_ids),
             "reversed": self.reversed,
+            **({"local_half_edges": list(self.local_half_edges)} if self.local_half_edges else {}),
         }
 
     @classmethod
@@ -139,6 +141,7 @@ class SeamSide:
             source_edge_ids=tuple(int(x) for x in data["source_edge_ids"]),
             boundary_vertex_ids=tuple(int(x) for x in data["boundary_vertex_ids"]),
             reversed=bool(data["reversed"]),
+            local_half_edges=tuple(int(x) for x in data.get("local_half_edges", ())),
         )
 
 

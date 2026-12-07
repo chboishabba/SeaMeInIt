@@ -47,3 +47,27 @@ def test_smplerx_provider_not_implemented(tmp_path: Path) -> None:
 
     with pytest.raises(NotImplementedError, match="SmplerxProvider"):
         BodyModel(config=config)
+
+
+def test_functional_smplx_provider_does_not_mutate_inference_state():
+    torch = pytest.importorskip("torch")
+    from types import SimpleNamespace
+    from avatar_model.providers.smplx import SmplxProvider
+
+    provider = object.__new__(SmplxProvider)
+    provider._parameters = {"betas": torch.zeros((1, 2))}
+
+    def model(*, betas, **kwargs):
+        return SimpleNamespace(vertices=betas.square(), joints=betas.square())
+
+    provider._model = model
+    beta = torch.tensor([[2., 3.]], requires_grad=True)
+    output = provider.forward_parameters({"betas": beta})
+    torch.testing.assert_close(torch.autograd.grad(output.joints.sum(), beta)[0], 2 * beta)
+    torch.testing.assert_close(provider._parameters["betas"], torch.zeros((1, 2)))
+    provider.set_shape(beta)
+    assert not provider._parameters["betas"].requires_grad
+    assert not provider.joints().requires_grad
+    # A second functional evaluation has an independent graph.
+    output = provider.forward_parameters({"betas": beta})
+    torch.testing.assert_close(torch.autograd.grad(output.joints.sum(), beta)[0], 2 * beta)

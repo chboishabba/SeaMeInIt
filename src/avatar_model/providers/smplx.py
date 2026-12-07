@@ -132,6 +132,19 @@ class SmplxProvider(BodyModelProvider):
         if transl is not None:
             self._set_parameter("transl", transl, additive=True)
 
+    def forward_parameters(self, parameters: Mapping[str, Tensor], **kwargs: object) -> _SMPLXOutput:
+        """Functional evaluation for optimization; never mutate inference state."""
+        unknown = set(parameters) - self._parameters.keys()
+        if unknown:
+            raise ValueError(f"Unknown functional body parameters: {sorted(unknown)}")
+        values = {name: value.detach() for name, value in self._parameters.items()}
+        for name, value in parameters.items():
+            target = values[name]
+            if not isinstance(value, Tensor) or value.shape != target.shape:
+                raise ValueError(f"Invalid functional parameter shape: {name}")
+            values[name] = value.to(device=target.device, dtype=target.dtype)
+        return self._model(**values, **kwargs)
+
     @torch.no_grad()
     def forward(self, **kwargs: object) -> _SMPLXOutput:
         return self._model(**self._parameters, **kwargs)
@@ -200,10 +213,12 @@ class SmplxProvider(BodyModelProvider):
                 raise ValueError(msg)
             tensor = tensor.reshape(target.shape)
 
-        if additive:
-            target.add_(tensor)
-        else:
-            target.copy_(tensor)
+        # Stateful setters are inference-only; do not retain a prior iteration graph.
+        with torch.no_grad():
+            if additive:
+                target.add_(tensor)
+            else:
+                target.copy_(tensor)
 
     def _coerce_to_tensor(
         self, value: np.ndarray | Tensor, dtype: torch.dtype, device: torch.device

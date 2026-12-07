@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field as dc_field
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Mapping, MutableMapping, Sequence
+from typing import TYPE_CHECKING, Any, Mapping, MutableMapping, Sequence
 
 import numpy as np
 import warnings
@@ -27,7 +27,8 @@ class SeamCostField:
     edge_costs: CostArray
     edges: tuple[tuple[int, int], ...]
     samples_used: int
-    metadata: Mapping[str, float]
+    metadata: Mapping[str, Any]
+    edge_terms: Mapping[str, CostArray] = dc_field(default_factory=dict)
 
     def to_edge_weights(self) -> Mapping[tuple[int, int], float]:
         """Return a mapping compatible with seam graphs or solvers."""
@@ -181,6 +182,8 @@ def save_seam_cost_field(cost_field: SeamCostField, path: str | Path) -> None:
         edges=np.asarray(cost_field.edges, dtype=int),
         samples_used=int(cost_field.samples_used),
         metadata=dict(cost_field.metadata),
+        **{f"edge_term__{name}": np.asarray(value, dtype=float)
+           for name, value in cost_field.edge_terms.items()},
     )
 
 
@@ -204,4 +207,6 @@ def load_seam_cost_field(path: str | Path) -> SeamCostField:
         edges=edges,
         samples_used=samples_used,
         metadata=metadata,
+        edge_terms={name[len("edge_term__"):]: np.asarray(payload[name], dtype=float)
+                    for name in payload.files if name.startswith("edge_term__")},
     )

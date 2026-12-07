@@ -307,3 +307,44 @@ def test_save_rom_sample_artifacts_writes_manifest_and_meshes(tmp_path):
     payload = np.load(mesh_path, allow_pickle=False)
     assert payload["vertices"].shape == (3, 3)
     assert payload["faces"].shape == (1, 3)
+
+
+def test_equal_vertex_count_permutation_does_not_bypass_remap():
+    source = np.array([[0., 0., 0.], [1., 0., 0.]])
+    target = source[::-1]
+    with pytest.raises(ValueError, match="Ordered geometry mismatch"):
+        _remap_costs(np.array([1., 2.]), source, target, policy="error", max_distance=0.1)
+    mapped, info = _remap_costs(
+        np.array([1., 2.]), source, target, policy="nearest", max_distance=0.1,
+    )
+    np.testing.assert_array_equal(mapped, [2., 1.])
+    assert info["mode"] == "nearest_neighbor"
+
+
+def test_rom_pose_cannot_change_shape():
+    layout = ParameterLayout(blocks=(ParameterBlock("body_pose", 3, 0),), total=3)
+    with pytest.raises(ValueError, match="body shape"):
+        layout.validate_pose({"body_pose": np.zeros(3), "betas": np.ones(10)})
+    with pytest.raises(ValueError, match="Nonfinite"):
+        layout.validate_pose({"body_pose": np.array([0., np.nan, 0.])})
+
+
+def test_stream_refuses_singular_material_sample():
+    class CollapsingBackend:
+        def native_faces(self):
+            return np.array([[0, 1, 2]])
+
+        def evaluate(self, pose):
+            return np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]])
+
+        def evaluate_with_joints(self, pose):
+            return np.zeros((3, 3)), {}
+
+    layout = ParameterLayout(blocks=(ParameterBlock("body_pose", 3, 0),), total=3)
+    neutral = {"body_pose": np.zeros(3)}
+    with pytest.raises(ValueError, match="Singular material deformation"):
+        _stream_diagonal_costs(
+            CollapsingBackend(), neutral_pose=neutral,
+            samples=[PoseSample(pose_id="collapse", parameters=neutral, weight=1.)],
+            layout=layout, weights=np.ones(3), fd_step=1e-3, epsilon=1e-6,
+        )

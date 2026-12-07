@@ -14,6 +14,12 @@ from typing import Any, Mapping, MutableMapping, MutableSequence, Sequence
 
 import numpy as np
 
+from smii.meshing.material_geometry import (
+    deformation_stretches,
+    same_ordered_geometry,
+    vertices_array,
+)
+
 from smii.meshing import load_body_record
 from smii.pipelines.fit_from_images import SMPLX_BODY_JOINTS
 from smii.rom.basis import KernelProjector, load_basis
@@ -40,6 +46,8 @@ def _load_smplx_parameter_payload(
     """Decode serialized SMPL-X parameters without importing full fit pipeline deps."""
 
     scale = float(payload.get("scale", 1.0))
+    if not np.isfinite(scale) or scale <= 0:
+        raise ValueError("SMPL-X scale must be finite and positive.")
     model_type = str(payload.get("model_type", "smplx"))
     gender = str(payload.get("gender", "neutral"))
 
@@ -66,6 +74,8 @@ def _load_smplx_parameter_payload(
             array = array.reshape(1, 1)
         elif array.ndim > 2:
             array = array.reshape(array.shape[0], -1)
+        if not np.isfinite(array).all():
+            raise ValueError(f"Nonfinite SMPL-X parameter {name}.")
         decoded[name] = array
     return decoded, scale, model_type, gender
 
@@ -138,10 +148,14 @@ class ParameterLayout:
         }
 
     def validate_pose(self, pose: Mapping[str, np.ndarray]) -> None:
+        if any(name not in POSE_PARAMS_ORDER for name in pose):
+            raise ValueError("A ROM pose may not alter body shape or other non-pose parameters.")
         for block in self.blocks:
             if block.name not in pose:
                 raise KeyError(f"Pose missing parameter block '{block.name}'.")
             values = np.asarray(pose[block.name], dtype=float)
+            if not np.isfinite(values).all():
+                raise ValueError(f"Nonfinite pose parameter {block.name}.")
             if values.shape not in {(block.length,), (1, block.length)}:
                 raise ValueError(f"Parameter '{block.name}' must have length {block.length}.")
 
@@ -433,8 +447,8 @@ def _central_difference(
     index: int,
     step: float,
 ) -> np.ndarray:
-    plus = {name: np.array(values, copy=True) for name, values in base_pose.items()}
-    minus = {name: np.array(values, copy=True) for name, values in base_pose.items()}
+    plus = {name: np.array(values, dtype=float, copy=True).reshape(-1) for name, values in base_pose.items()}
+    minus = {name: np.array(values, dtype=float, copy=True).reshape(-1) for name, values in base_pose.items()}
     plus[block][index] += step
     minus[block][index] -= step
     v_plus = backend.evaluate(plus)
@@ -453,7 +467,13 @@ def _stream_diagonal_costs(
     epsilon: float,
     sample_field_sink: MutableSequence[dict[str, Any]] | None = None,
 ) -> tuple[np.ndarray, dict[str, Any], list[dict[str, float]], list[Mapping[str, Any]], np.ndarray]:
-    v0 = backend.evaluate(neutral_pose)
+    if not np.isfinite(fd_step) or fd_step <= 0 or not np.isfinite(epsilon) or epsilon <= 0:
+        raise ValueError("Finite difference step and epsilon must be finite and positive.")
+    if not np.isfinite(weights).all() or np.any(weights < 0):
+        raise ValueError("ROM weights must be finite and nonnegative.")
+    layout.validate_pose(neutral_pose)
+    v0 = vertices_array(backend.evaluate(neutral_pose))
+    native_faces = backend.native_faces() if hasattr(backend, "native_faces") else None
     vertex_count = v0.shape[0]
     costs = np.zeros(vertex_count, dtype=float)
     call_counts = {"base": 1, "fd": 0}
@@ -462,10 +482,20 @@ def _stream_diagonal_costs(
 
     coordinate_indices = [idx for idx, w in enumerate(weights) if float(w) != 0.0]
 
-    for sample in samples:
+    for ordinal, sample in enumerate(samples):
         layout.validate_pose(sample.parameters)
+        if not np.isfinite(sample.weight) or sample.weight < 0:
+            raise ValueError(f"Invalid sample weight: {sample.pose_id}")
         vt, joints = backend.evaluate_with_joints(sample.parameters)
+        vt = vertices_array(vt)
+        if vt.shape != v0.shape:
+            raise ValueError(f"Material vertex count changed: {sample.pose_id}")
         call_counts["base"] += 1
+        stretches = None
+        if native_faces is not None:
+            stretches = deformation_stretches(v0, vt, native_faces)
+            if np.any(stretches[:, 1] <= 1e-12):
+                raise ValueError(f"Singular material deformation: {sample.pose_id}")
         disp = vt - v0
         denom = np.linalg.norm(disp, axis=1) + float(epsilon)
         disp_norm = disp / denom[:, None]
@@ -481,11 +511,16 @@ def _stream_diagonal_costs(
                 step=fd_step,
             )
             call_counts["fd"] += 2
+            if deriv.shape != v0.shape or not np.isfinite(deriv).all():
+                raise ValueError(f"Invalid pose derivative: {sample.pose_id}")
             sens = np.abs((disp_norm * deriv).sum(axis=1))
             weight = float(weights[coord_idx])
             q += weight * sens * sens
         chain_factor = 1.0
         meta = dict(sample.metadata) if sample.metadata else {}
+        if stretches is not None:
+            meta["material_min_stretch"] = float(stretches[:, 1].min())
+            meta["material_max_stretch"] = float(stretches[:, 0].max())
         active_axes = meta.get("active_axes")
         if active_axes and isinstance(active_axes, (list, tuple)):
             chain_amp = float(meta.get("chain_amplification", 0.25))
@@ -511,11 +546,15 @@ def _stream_diagonal_costs(
                     continue
                 if meta.get("legality_weight") and legality.score > 0:
                     chain_factor *= float(np.exp(-float(meta["legality_weight"]) * legality.score))
-            except Exception as exc:  # pragma: no cover - defensive
-                meta["legality_runtime_error"] = str(exc)
+            except Exception as exc:
+                raise ValueError(f"Pose legality evaluation failed: {sample.pose_id}") from exc
 
+        meta["source_ordinal"] = ordinal
+        meta["chain_factor"] = chain_factor
         weighted_field = chain_factor * q
         costs += float(sample.weight) * weighted_field
+        if not np.isfinite(costs).all():
+            raise ValueError(f"Nonfinite ROM field: {sample.pose_id}")
         pose_stats.append(
             {
                 "pose_id": sample.pose_id,
@@ -540,6 +579,7 @@ def _stream_diagonal_costs(
                         "displacement_max_norm": float(np.max(np.linalg.norm(disp, axis=1))),
                     },
                     "metadata": dict(meta),
+                    "pose_parameters": _json_safe(sample.parameters),
                 }
             )
 
@@ -616,7 +656,7 @@ def _save_vertex_correspondence(
     if target_arr.ndim != 2 or target_arr.shape[1] != 3:
         raise ValueError("target_vertices must be shaped (N, 3).")
 
-    if source_arr.shape[0] == target_arr.shape[0]:
+    if np.array_equal(source_arr, target_arr):
         identity = np.arange(source_arr.shape[0], dtype=np.int64)
         source_to_target = np.array(identity, copy=True)
         target_to_source = np.array(identity, copy=True)
@@ -702,12 +742,16 @@ def _remap_costs(
         "target_vertex_count": target_vertex_count,
     }
 
-    if source_vertex_count == target_vertex_count:
+    neutral_vertices = vertices_array(neutral_vertices)
+    target_vertices = vertices_array(target_vertices)
+    if len(neutral_vertices) != source_vertex_count or not np.isfinite(costs).all():
+        raise ValueError("ROM field does not match finite source geometry.")
+    if np.array_equal(neutral_vertices, target_vertices):
         return costs, mapping_info
 
     if policy == "error":
         raise ValueError(
-            f"Vertex count mismatch (source={source_vertex_count}, target={target_vertex_count}) with policy=error."
+            f"Ordered geometry mismatch (source={source_vertex_count}, target={target_vertex_count}) with policy=error."
         )
 
     if target_to_source_mapping is None or target_to_source_distances is None:
@@ -720,6 +764,11 @@ def _remap_costs(
         if min_dists.shape[0] != target_vertex_count:
             raise ValueError("target_to_source_distances length must match target vertex count.")
 
+    if (mapping.ndim != 1 or mapping.size != target_vertex_count
+            or np.any(mapping < 0) or np.any(mapping >= source_vertex_count)
+            or min_dists.shape != (target_vertex_count,)
+            or not np.isfinite(min_dists).all() or np.any(min_dists < 0)):
+        raise ValueError("Invalid nearest-neighbour diagnostic mapping.")
     remapped = costs[mapping]
     max_dist = float(np.max(min_dists)) if len(min_dists) else 0.0
     mean_dist = float(np.mean(min_dists)) if len(min_dists) else 0.0
@@ -836,6 +885,7 @@ def _save_coeff_samples(
     for entry in sampled_fields:
         field = np.asarray(entry["field"], dtype=float).reshape(-1)
         coeffs = projector.encode(field)
+        residual = field - projector.project(coeffs)
         samples_payload.append(
             {
                 "pose_id": str(entry["pose_id"]),
@@ -843,6 +893,9 @@ def _save_coeff_samples(
                 "coeffs": {"seam_sensitivity": coeffs.tolist()},
                 "observations": _json_safe(entry.get("observations")),
                 "metadata": _json_safe(entry.get("metadata") or {}),
+                "pose_parameters": _json_safe(entry.get("pose_parameters")),
+                "projection_residual_linf": float(np.max(np.abs(residual))),
+                "projection_residual_l2": float(np.linalg.norm(residual)),
             }
         )
 
@@ -857,6 +910,7 @@ def _save_coeff_samples(
             "body_path": str(body_path),
             "body_hash": body_hash,
             "params_path": str(params_path),
+            "params_hash": _sha256_path(params_path),
             "weights_hash": weights_hash,
             "source_vertex_count": int(source_vertex_count),
             "target_vertex_count": int(target_vertex_count),
@@ -864,7 +918,9 @@ def _save_coeff_samples(
             "mapping": dict(mapping_info),
             "git_commit": git_commit,
             "sweep_path": str(sweep_path) if sweep_path else None,
+            "sweep_hash": _sha256_path(sweep_path) if sweep_path else None,
             "schedule_path": str(schedule_path) if schedule_path else None,
+            "schedule_hash": _sha256_path(schedule_path) if schedule_path else None,
         },
         "samples": samples_payload,
     }
@@ -1038,7 +1094,8 @@ def _save_rom_sample_artifacts(
 
 
 def _build_seam_cost_field(
-    costs: np.ndarray, *, samples_used: int, fd_step: float
+    costs: np.ndarray, *, samples_used: int, fd_step: float,
+    mapping_info: Mapping[str, Any] | None = None,
 ) -> SeamCostField:
     return SeamCostField(
         field="rom_fd_sensitivity",
@@ -1050,6 +1107,7 @@ def _build_seam_cost_field(
             "fd_step": float(fd_step),
             "mode": "diagonal",
             "samples_used": int(samples_used),
+            **({"mapping": dict(mapping_info)} if mapping_info is not None else {}),
         },
     )
 
@@ -1129,8 +1187,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--vertex-map",
         type=str,
         choices=("nearest", "error"),
-        default="nearest",
-        help="Vertex mapping policy when vertex counts differ: 'nearest' remaps in neutral pose; 'error' fails fast.",
+        default="error",
+        help="Default: require matching ordered geometry. Explicit nearest is diagnostic only.",
     )
     parser.add_argument(
         "--max-map-distance",
@@ -1305,6 +1363,12 @@ def main(argv: Sequence[str] | None = None) -> None:
             )
         )
 
+    if args.vertex_map == "error":
+        if not same_ordered_geometry(
+            backend.evaluate(neutral_pose), vertices, backend.native_faces(),
+            body_record.get("faces"), tolerance=0.0,
+        ):
+            raise ValueError("ROM carrier preflight requires matching ordered geometry or a certified material map.")
     sampled_fields: list[dict[str, Any]] = []
     costs, call_counts, pose_stats, pose_metadata, neutral_vertices = _stream_diagonal_costs(
         backend,
@@ -1322,7 +1386,13 @@ def main(argv: Sequence[str] | None = None) -> None:
     source_vertex_count = len(costs)
     target_to_source_mapping: np.ndarray | None = None
     target_to_source_distances: np.ndarray | None = None
-    if source_vertex_count != vertices.shape[0]:
+    ordered_geometry = same_ordered_geometry(
+        neutral_vertices, vertices, backend.native_faces(), body_record.get("faces"),
+        tolerance=0.0,
+    )
+    if not ordered_geometry and args.vertex_map == "error":
+        raise ValueError("ROM body does not match the ordered native neutral geometry; explicit material correspondence required.")
+    if not np.array_equal(neutral_vertices, vertices):
         target_to_source_mapping, target_to_source_distances = _nearest_neighbor_lookup(
             neutral_vertices, vertices
         )
@@ -1336,6 +1406,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         target_to_source_distances=target_to_source_distances,
     )
     mapping_info = dict(mapping_info)
+    mapping_info["ordered_geometry_match"] = ordered_geometry
+    mapping_info["diagnostic_only"] = not ordered_geometry
     target_vertex_count = len(costs)
     sweep_hash = _sha256_path(sweep_path) if sweep_path else None
     schedule_hash = _sha256_path(schedule_path) if schedule_path else None
@@ -1407,6 +1479,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                     "weight": entry["weight"],
                     "field": remapped_field,
                     "metadata": entry.get("metadata"),
+                    "observations": entry.get("observations"),
+                    "pose_parameters": entry.get("pose_parameters"),
                 }
             )
         _save_coeff_samples(
@@ -1429,7 +1503,11 @@ def main(argv: Sequence[str] | None = None) -> None:
         print(f"Wrote coefficient samples to {args.out_coeff_samples}")
 
     samples_used = len(pose_stats)
-    cost_field = _build_seam_cost_field(costs, samples_used=samples_used, fd_step=args.fd_step)
+    if not samples_used:
+        raise ValueError("No ROM samples survived legality filtering.")
+    cost_field = _build_seam_cost_field(
+        costs, samples_used=samples_used, fd_step=args.fd_step, mapping_info=mapping_info
+    )
     save_seam_cost_field(cost_field, args.out_costs)
     _save_meta(
         args.out_meta,
