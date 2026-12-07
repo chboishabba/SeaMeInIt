@@ -214,3 +214,60 @@ inverse form finding to empirical knit-architecture assignment and
 fabrication in a structural membrane under a prescribed load, not an
 empirical wearable material database. JMD/DASHI owns the new
 hyperfabric composition and conditional finite-search proof source.
+
+
+## 2026-12-07 — P0 conjugated atlas and physical inverse tranche
+
+Proof source: DASHI #1578, [P0 roadmap](https://github.com/chboishabba/dashi_agda/blob/2c1f4c92d5f26df14a20d95f6aa46edeee8b0f06/Docs/roadmaps/SeaMeInItMorphologyHyperfabric20261206.md).
+The user's Loewner/E8 cross-pollination is used for reversible chart
+composition, signed orientation and governed cube transport, not as an
+anatomical symmetry or conformal strain-preservation assumption.
+Attribution: Eleftherios Theodosiadis, Explicit Multi-slit Loewner Flows
+and Their Geometry (2024), DOI 10.1007/s40315-024-00567-y; JMD/DASHI
+owns the atlas/consumer/369 integration. E8 PR #1579 is a donor, not
+merged or modified here.
+
+| P0 | Implemented this tranche | Remaining terminal payment |
+|---|---|---|
+| 1 | material_atlas.py: affine source-corner rechart, dual and metric transport, actual reference-carrier digest; selected full cut cover returned by partitioner | common refinement across distinct source meshes, inserted domains, actual registration, A/B and global overlap evidence |
+| 2 | pointwise_reduction.py: finite source reconstruction residual and samplewise mean/peak/variance intervals at actual point or edge query | actual ROM/B0 bounds and source payload, tensor transport, continuous history/calibration and certified numeric rounding |
+| 3 | joint_metric.py: first Piola resultant, corner force assembly, free force balance; membrane_equilibrium.py: bounded anchored dead-load solver | actual seam/contact constraints and reactions, bending, friction/slip, heat transfer, empirical material laws and stability |
+| 4 | full_suit_partition.py: process refusal and objective cost evaluated on each whole candidate before selection; jacquard_material.py: chart-bound finite weave limits and missing feed-force refusal | actual machine specific program, neighboring yarn continuity, reed/take-up, calibration and physical specimen |
+| 5 | triadic_field.py: exact Fraction min-plus search for nine children with separator states, retains selected payloads, refuses missing interface states | actual coupled geometry-derived options/separator states, conservative fine residuals and whole-body production solve |
+
+### Actual local acceptance
+
+Executed pytest in isolated local namespace (no CI or checkout dependency):
+8 passed in 0.06s. Exact committed Git blobs:
+material_atlas.py ca42702cc680366d9d1c3717692a6d0d41e2a864,
+membrane_equilibrium.py f34d1f9a60d0298531ce6d56e9f385112d905ed9,
+test_material_atlas_equilibrium.py 417d1bbefa8a5a1fc97335dc73a2861d4bd43431,
+test_conditioned_refinement.py 33420ea2681b20d9c283554bec4964c78dd28a4a.
+Extracted matching functions, with original helper imports or extracted
+material_geometry vertices_array/triangles/frame, not the full package:
+joint_metric.py d77a867cd28041e857902cf4a76a980a369c7512, MembraneLaw,
+metric_response, assemble_internal_force, equilibrium_residual,
+7501 chars FNV32 509f838f;
+triadic_field.py d9686d5209d02475beb6421516ad2043466a8d26,
+InterfaceOption through solve_interface_tree 2715 chars FNV32 8115faec;
+pointwise_reduction.py 41b44ec09f92da28ddd169133b00f341e9402749,
+projection_error_samples and samplewise_consumer_bounds 2037 chars
+FNV32 e30a9def.
+
+Results: affine cocycle, dual pairing, metric and signed orientation;
+wrong carrier and corner order rejected; numerical derivative, net
+force and torque checks; anchored load .528 N produces x=1.2000000216193083
+m vs analytic 1.2 m, free residual 7.177610505948451e-8 N in 37 accepted
+steps, requested tolerance 1e-7 N. Zero-step budget refuses convergence.
+Finite separator case gives feasible cost 36 vs incompatible independent
+lower cost 16. ROM finite intervals enclose all eight corner perturbations,
+including the zero-weight peak sample; actual projection error checked.
+These are synthetic and finite scope, not fitted personal data or
+calibration.
+
+New whole-garment tests for finite process envelope and whole candidate
+process selection / atlas consumption are committed (df6bdc26) but not
+executed in the full package. No proof-kernel, complete integration,
+licensed body, actual ROM, contact shell or physical wear acceptance.
+Existing synthetic downstream route can proceed without Afflec acceptance;
+the actual personalized terminal cannot. No new SLR dependency or CI.
