@@ -10,6 +10,7 @@ from hashlib import sha256
 import numpy as np
 
 from .separator_design import welded_cut_incidence, solve_coupled_cut
+from ..rom.basis import matrix_digest
 
 
 @dataclass(frozen=True)
@@ -60,6 +61,8 @@ def bind_rom_histories(aggregation, projector, source_histories, required_fields
     basis=np.asarray(projector.basis.matrix,dtype=float)
     if basis.shape!=(n,projector.component_count) or not np.isfinite(basis).all():
         raise ValueError("invalid original basis")
+    if aggregation.basis_matrix_sha256!=matrix_digest(basis):
+        raise ValueError("original aggregation basis is absent or mismatched")
     terms={}
     weights={}
     for field in fields:
