@@ -7,6 +7,7 @@ or support. Candidate response requires a calibrated coupon/material model.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 from typing import Callable
 import numpy as np
 
@@ -27,6 +28,9 @@ class WeavePatch:
     # Projected physical widths along the cross-warp / cross-weft axes.
     width_m: float
     length_m: float
+    chart_sha256: str | None = None
+    crossing_uv_m: np.ndarray | None = None
+    grain_angle_rad: float | None = None
 
     def __post_init__(self):
         c = np.asarray(self.crossings)
@@ -54,6 +58,19 @@ class WeavePatch:
             a = a.copy()
             a.setflags(write=False)
             object.__setattr__(self,name,a)
+
+
+        if self.crossing_uv_m is not None:
+            xy = np.asarray(self.crossing_uv_m,dtype=float)
+            if (xy.shape != (*c.shape,2) or not np.isfinite(xy).all()
+                    or self.chart_sha256 is None or self.grain_angle_rad is None
+                    or not np.isfinite(self.grain_angle_rad)):
+                raise ValueError("invalid bound crossing coordinates")
+            xy = xy.copy()
+            xy.setflags(write=False)
+            object.__setattr__(self,"crossing_uv_m",xy)
+        elif self.chart_sha256 is not None or self.grain_angle_rad is not None:
+            raise ValueError("incomplete bound chart identity")
 
     @property
     def schedule(self):
@@ -94,3 +111,84 @@ class WeavePatch:
         uncertainty separately; this function cannot confer physical authority.
         """
         return coupon_response(self, strain, history)
+
+
+def chart_digest(chart, uv_m):
+    h=hashlib.sha256()
+    for data,dtype in ((chart.source_face_ids,"<i8"),(chart.source_vertex_ids,"<i8"),
+                       (chart.faces,"<i8"),(uv_m,"<f8")):
+        a=np.ascontiguousarray(data,dtype=dtype)
+        h.update(np.asarray(a.shape,dtype="<i8").tobytes())
+        h.update(a.tobytes())
+    return h.hexdigest()
+
+
+def bind_weave_rectangle(chart, uv_m, crossings, *, origin_m, width_m, length_m,
+                         grain_angle_rad, warp_lengths_m,weft_lengths_m,
+                         warp_linear_density_kg_m,weft_linear_density_kg_m):
+    """Map an actual physical warp/weft rectangle onto the selected cut chart.
+
+    A rectangle is one accessible finite patch, not a requirement on the
+    panel's outline. Adjacent triangles sharing an edge reopen the same
+    point; ties are resolved by ordered source face. Yarn path lengths are
+    external data (crimp is not inferred from planar pitch).
+    """
+    from shapely.geometry import Polygon
+    from .joint_metric import planar_embedding
+
+    uv=np.asarray(uv_m,dtype=float)
+    mask=np.asarray(crossings)
+    origin=np.asarray(origin_m,dtype=float)
+    if (mask.ndim!=2 or not min(mask.shape) or mask.dtype.kind!="b"
+            or origin.shape!=(2,) or not np.isfinite(origin).all()
+            or not np.isfinite([width_m,length_m,grain_angle_rad]).all()
+            or min(width_m,length_m)<=0 or not planar_embedding(chart,uv)):
+        raise ValueError("invalid selected chart or physical weave rectangle")
+    warp=np.asarray([np.cos(grain_angle_rad),np.sin(grain_angle_rad)])
+    weft=np.asarray([-warp[1],warp[0]])
+    patch=Polygon([origin,origin+warp*length_m,
+                   origin+warp*length_m+weft*width_m,origin+weft*width_m])
+    boundary=Polygon(uv[list(chart.boundary_cycles[0])])
+    if not boundary.covers(patch):
+        raise ValueError("weave rectangle is outside selected chart")
+    rows,cols=mask.shape
+    xy=np.asarray([[origin+warp*((r+.5)*length_m/rows)
+                    +weft*((c+.5)*width_m/cols) for c in range(cols)] for r in range(rows)])
+    triangle=uv[chart.faces]
+    mat=np.stack((triangle[:,1]-triangle[:,0],triangle[:,2]-triangle[:,0]),axis=-1)
+    inverses=np.linalg.inv(mat)
+    source=np.empty(mask.shape,dtype=np.int64)
+    bary=np.empty((*mask.shape,3),dtype=float)
+    for r in range(rows):
+        for c in range(cols):
+            p=xy[r,c]
+            bc=np.einsum("nij,nj->ni",inverses,p-triangle[:,0])
+            weights=np.column_stack((1-bc.sum(axis=1),bc))
+            candidates=np.flatnonzero(np.min(weights,axis=1)>=-1e-12)
+            if not len(candidates):
+                raise ValueError("crossing has no chart address")
+            i=min(candidates,key=lambda i:chart.source_face_ids[i])
+            w=np.maximum(weights[i],0.)
+            w=w/w.sum()
+            if not np.allclose(w@triangle[i],p,rtol=0,atol=1e-10):
+                raise ValueError("crossing address fails geometric reopening")
+            source[r,c]=chart.source_face_ids[i]
+            bary[r,c]=w
+    return WeavePatch(mask,source,bary,warp_lengths_m,weft_lengths_m,
+                      warp_linear_density_kg_m,weft_linear_density_kg_m,
+                      width_m*length_m,width_m,length_m,chart_digest(chart,uv),
+                      xy,float(grain_angle_rad))
+
+
+def verify_bound_chart(patch,chart,uv_m):
+    uv=np.asarray(uv_m,dtype=float)
+    if patch.chart_sha256!=chart_digest(chart,uv) or patch.crossing_uv_m is None:
+        raise ValueError("weave patch is not bound to selected chart")
+    lookup={f:i for i,f in enumerate(chart.source_face_ids)}
+    patch.check_chart(lookup)
+    for r,c in np.ndindex(patch.crossings.shape):
+        i=lookup[int(patch.source_face_ids[r,c])]
+        if not np.allclose(patch.barycentric[r,c]@uv[chart.faces[i]],
+                           patch.crossing_uv_m[r,c],rtol=0,atol=1e-10):
+            raise ValueError("crossing fails chart readback")
+    return True
