@@ -86,7 +86,8 @@ def solve_thermal_separator(xyz, faces, conductance, fixed_k, heat_w, separator)
 
 
 def compile_nodal_design(uv, faces, candidates, laws, conductance, *,
-                         depth=1, thermal_scale_j_per_wk, max_trials=100000):
+                         depth=1, thermal_scale_j_per_wk, max_trials=100000,
+                         face_rest_uv=None):
     """Compile actual mesh factors to nonary separator states and solve.
 
     candidates[v] lists finite (x,y,z,T) choices for a persistent cloth
@@ -108,6 +109,9 @@ def compile_nodal_design(uv, faces, candidates, laws, conductance, *,
             or not np.isfinite(thermal_scale_j_per_wk) or thermal_scale_j_per_wk<0
             or len(candidates)!=n or len(laws)!=len(faces) or len(conductance)!=len(faces)):
         raise ValueError("invalid finite design domain")
+    rest = uv[faces] if face_rest_uv is None else np.asarray(face_rest_uv,dtype=float)
+    if rest.shape != (len(faces),3,2) or not np.isfinite(rest).all():
+        raise ValueError("invalid per-face material rest coordinates")
     choices=tuple(np.array(c,dtype=float,copy=True) for c in candidates)
     if any(c.ndim!=2 or c.shape[1]!=4 or not len(c) or not np.isfinite(c).all()
            or np.any(c[:,3]<=0) for c in choices):
@@ -169,7 +173,7 @@ def compile_nodal_design(uv, faces, candidates, laws, conductance, *,
                     z=np.array([choices[v][a[v]] for v in face])
                     law=laws[fid](z[:,3]) if callable(laws[fid]) else laws[fid]
                     try:
-                        m=metric_response(uv[face],np.array([[0,1,2]]),z[:,:3],law)
+                        m=metric_response(rest[fid],np.array([[0,1,2]]),z[:,:3],law)
                         H=thermal_face_matrix(z[:,:3],conductance[fid])
                     except (ValueError,np.linalg.LinAlgError):
                         feasible=False
@@ -227,3 +231,82 @@ def compile_nodal_design(uv, faces, candidates, laws, conductance, *,
     return {"state":np.array([choices[v][selected[v]] for v in range(n)]),
             "objective":plan.total,"plan":plan,"separators":separators,
             "face_groups":groups,"trials":trials,"promotion":0}
+
+
+def welded_cut_incidence(domain, uv_by_chart):
+    """Assemble only the declared oriented seam pairs of a CutDomain.
+
+    Perfect no-slip, zero thermal resistance weld model. Each chart
+    retains its own physical rest UV. A source vertex label alone never
+    identifies two distinct cut corners. Return explicit chart->assembly
+    maps, faces in source-face order and per-face material rest geometry.
+    """
+    if len(uv_by_chart)!=len(domain.charts) or not domain.charts:
+        raise ValueError("missing cut chart rest coordinates")
+    offsets=np.cumsum([0]+[len(c.vertices) for c in domain.charts])
+    parent=list(range(int(offsets[-1])))
+
+    def root(i):
+        while parent[i]!=i:
+            parent[i]=parent[parent[i]]
+            i=parent[i]
+        return i
+
+    def union(i,j):
+        i,j=root(i),root(j)
+        parent[max(i,j)]=min(i,j)
+
+    for edge,sides in domain.seam_pairs.items():
+        if len(sides)!=2:
+            raise ValueError("unpaired seam")
+        left,right=sides
+        def endpoints(side):
+            c,a,b,f=side
+            chart=domain.charts[c]
+            if (f not in chart.source_face_ids
+                    or not any((a,b) in zip(loop,loop[1:]+loop[:1])
+                               for loop in chart.boundary_cycles)):
+                raise ValueError("seam not on declared oriented boundary")
+            return tuple(int(chart.source_vertex_ids[i]) for i in (a,b))
+        l,r=endpoints(left),endpoints(right)
+        if l!=r[::-1] or set(l)!=set(edge):
+            raise ValueError("seam source orientation mismatch")
+        c,a,b,_=left
+        d,e,f,_=right
+        union(int(offsets[c]+a),int(offsets[d]+f))
+        union(int(offsets[c]+b),int(offsets[d]+e))
+    roots=sorted({root(i) for i in range(len(parent))})
+    ids={v:i for i,v in enumerate(roots)}
+    maps=tuple(np.array([ids[root(i)] for i in range(offsets[c],offsets[c+1])])
+               for c in range(len(domain.charts)))
+    records=[]
+    for chart,mapping,uv in zip(domain.charts,maps,uv_by_chart):
+        uv=np.asarray(uv,dtype=float)
+        if uv.shape!=(len(mapping),2) or not np.isfinite(uv).all():
+            raise ValueError("invalid chart rest coordinates")
+        for fid,face in zip(chart.source_face_ids,chart.faces):
+            mapped=mapping[face]
+            if len(set(mapped))!=3:
+                raise ValueError("weld collapses material triangle")
+            records.append((int(fid),mapped,uv[face]))
+    records.sort(key=lambda row:row[0])
+    if [r[0] for r in records]!=list(range(len(records))):
+        raise ValueError("cut domain lacks total unique source face coverage")
+    return {"chart_to_assembly":maps,
+            "faces":np.array([r[1] for r in records]),
+            "face_rest_uv":np.array([r[2] for r in records]),
+            "node_count":len(roots)}
+
+
+def compile_welded_cut_design(domain, uv_by_chart, partition_uv, candidates,
+                              laws, conductance, **policy):
+    """Run actual cut-corner assembly through the finite separator compiler."""
+    assembly=welded_cut_incidence(domain,uv_by_chart)
+    if len(partition_uv)!=assembly["node_count"]:
+        raise ValueError("partition coordinates do not cover assembled nodes")
+    result=compile_nodal_design(partition_uv,assembly["faces"],candidates,
+        laws,conductance,face_rest_uv=assembly["face_rest_uv"],**policy)
+    if result is None:
+        return None
+    return {**result,"assembly":assembly,
+            "chart_states":tuple(result["state"][m] for m in assembly["chart_to_assembly"])}
