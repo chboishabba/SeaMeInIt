@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 from pathlib import Path
 from typing import Mapping, MutableMapping
 
@@ -206,3 +207,12 @@ class KernelProjector:
         if self.basis.mass_diagonal is not None:
             return self.basis.matrix.T @ (self.basis.mass_diagonal[:, np.newaxis] * arr)
         return self.basis.matrix.T @ arr
+
+
+def matrix_digest(matrix: np.ndarray) -> str:
+    """Canonical identity of the ordered numerical basis, including shape."""
+    array = np.ascontiguousarray(matrix, dtype="<f8")
+    h = hashlib.sha256()
+    h.update(np.asarray(array.shape, dtype="<i8").tobytes())
+    h.update(array.tobytes())
+    return h.hexdigest()
