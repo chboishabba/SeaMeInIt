@@ -181,7 +181,8 @@ class FullSuitPartitioner:
     def partition_from_cut_candidates(
         self, vertices, faces, motions, weights, candidates, forbidden_edges,
         law_for_chart, *, seam_weight_j_per_m, max_relative_seam_mismatch,
-        material_id="diagnostic_membrane",
+        material_id="diagnostic_membrane", chart_geometry=None,
+        response_admissible=None,
     ):
         """Whole-domain alternative to named region partitioning.
 
@@ -196,7 +197,8 @@ class FullSuitPartitioner:
         xyz = np.asarray(vertices,dtype=float)
         tri = np.asarray(faces)
         policy = dict(seam_weight_j_per_m=seam_weight_j_per_m,
-                      max_relative_seam_mismatch=max_relative_seam_mismatch)
+                      max_relative_seam_mismatch=max_relative_seam_mismatch,
+                      chart_geometry=chart_geometry,response_admissible=response_admissible)
 
         def evaluate(domain):
             return evaluate_domain(domain,motions,weights,law_for_chart,**policy)
@@ -243,6 +245,58 @@ class FullSuitPartitioner:
         return pattern, {"promotion":0,"selected_cut":key[1],
                          "comparisons":comparisons,"evaluation":result,
                          "claim":"diagnostic metric/cut realization, contact and manufacture not accepted"}
+
+
+    def partition_from_design_candidates(
+        self, vertices, faces, motions, weights, cuts, forbidden_edges,
+        designs, *, seam_weight_j_per_m, max_relative_seam_mismatch,
+        response_admissible,
+    ):
+        """Evaluate a whole-domain finite joint cut/material/rest-metric family.
+
+        designs: iterable of (unique design id, law_for_chart, chart_geometry).
+        Each law may return a spatial per-face field. A geometry callback may
+        supply a candidate rest chart; None uses the existing LSCM path.
+        The same caller-defined demand gate receives the actual response for
+        EVERY pose, including zero-weight poses. None is a diagnostic-only
+        comparison, not evidence of support. No independent regional minima
+        are stitched together. This is exhaustive only for the declared family.
+        """
+        family=tuple(designs)
+        cut_family=tuple(tuple(cut) for cut in cuts)
+        forbidden=tuple(forbidden_edges)
+        motions=np.array(motions,dtype=float,copy=True)
+        weights=np.array(weights,dtype=float,copy=True)
+        motions.setflags(write=False)
+        weights.setflags(write=False)
+        if not family or not cut_family:
+            raise ValueError("nonempty declared design and cut families required")
+        ids=[d[0] for d in family]
+        if any(not isinstance(x,str) or not x for x in ids) or len(set(ids))!=len(ids):
+            raise ValueError("unique nonempty material design ids required")
+        best=None
+        comparisons=[]
+        for name, law, geometry in family:
+            pattern, report=self.partition_from_cut_candidates(
+                vertices,faces,motions,weights,cut_family,forbidden,law,
+                seam_weight_j_per_m=seam_weight_j_per_m,
+                max_relative_seam_mismatch=max_relative_seam_mismatch,
+                material_id=name,chart_geometry=geometry,
+                response_admissible=response_admissible)
+            comparisons.append((name,report["comparisons"]))
+            if pattern is None:
+                continue
+            key=(report["evaluation"]["score_j"],name,report["selected_cut"])
+            if best is None or key<best[0]:
+                best=(key,pattern,report)
+        if best is None:
+            return None,{"promotion":0,"joint_comparisons":comparisons,
+                         "blocker":"no_feasible_joint_design"}
+        key,pattern,report=best
+        return pattern,{**report,"selected_material_design":key[1],
+                        "joint_comparisons":comparisons,
+                        "demand_gate_supplied":response_admissible is not None,
+                        "claim":"finite joint design comparison; no contact or manufacturing promotion"}
 
 
 def save_full_suit_pattern(
