@@ -235,3 +235,50 @@ def test_joint_design_rejects_cheaper_insufficient_response():
     assert report["joint_comparisons"][0][1][0][2]=="evaluation_refused"
     assert report["evaluation"]["movement_face_energy_j"][0][1,0]==0.
     assert report["evaluation"]["movement_face_response"][0][1]["current_line_force_n_per_m"][0,0,0]>.5
+
+
+def test_machine_envelope_refuses_float_and_unknown_tension():
+    from smii.garment.spatial_weave import SpatialWeaveControl
+    from smii.garment.jacquard_material import (
+        bind_weave_rectangle, WeaveProcessEnvelope, check_weave_process)
+    v=np.array([[0.,0.,0.],[1.,0.,0.],[1.,1.,0.],[0.,1.,0.]])
+    f=np.array([[0,1,2],[0,2,3]])
+    chart=materialize_cut_domain(v,f,()).charts[0]
+    uv=chart.vertices[:,:2]
+    def make(mask, control):
+        return bind_weave_rectangle(chart,uv,np.asarray(mask,dtype=bool),
+            origin_m=(.25,.25),width_m=.5,length_m=.5,grain_angle_rad=0.,
+            warp_lengths_m=np.ones(2)*.5,weft_lengths_m=np.ones(2)*.5,
+            warp_linear_density_kg_m=np.ones(2)*.001,
+            weft_linear_density_kg_m=np.ones(2)*.001,spatial_control=control)
+    control=SpatialWeaveControl([.25,.25],[.25,.25],
+        warp_feed_tension_n=np.ones((2,2)),weft_feed_tension_n=np.ones(2))
+    limits=WeaveProcessEnvelope(.5,2,2,1,1,(.5,1.5),(.5,1.5))
+    good=make([[1,0],[0,1]],control)
+    assert check_weave_process(good,chart,uv,limits)["within_declared_envelope"]
+    bad=make([[1,1],[1,1]],control)
+    assert "crossing_run" in check_weave_process(bad,chart,uv,limits)["reasons"]
+    unknown=make([[1,0],[0,1]],None)
+    assert not check_weave_process(unknown,chart,uv,limits)["within_declared_envelope"]
+
+
+def test_joint_search_consumes_actual_atlas_and_process_cost():
+    from smii.garment.full_suit_partition import FullSuitPartitioner
+    v=np.array([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]])
+    f=np.array([[0,1,2]])
+    rest=lambda _,chart: chart.vertices[:,:2]
+    designs=[("a",lambda *_: law(),rest),("b",lambda *_: law(),rest),
+             ("c",lambda *_: law(),rest)]
+    def process(name,domain,result):
+        if name=="a":
+            return None
+        return {"objective_cost_j":2. if name=="b" else 1.}
+    pattern,report=FullSuitPartitioner().partition_from_design_candidates(
+        v,f,[v],[1.],[()],[],designs,seam_weight_j_per_m=1.,
+        max_relative_seam_mismatch=.01,response_admissible=lambda *_: True,
+        process_evaluate=process)
+    assert pattern is not None and report["selected_material_design"]=="c"
+    assert report["evaluation"]["score_j"]==pytest.approx(1.)
+    assert report["evaluation"]["mechanical_seam_score_j"]==pytest.approx(0.)
+    assert set(report["material_atlas"])=={0}
+    assert report["material_atlas"][0][1].source_corners==(0,1,2)
