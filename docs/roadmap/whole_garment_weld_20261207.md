@@ -271,3 +271,86 @@ executed in the full package. No proof-kernel, complete integration,
 licensed body, actual ROM, contact shell or physical wear acceptance.
 Existing synthetic downstream route can proceed without Afflec acceptance;
 the actual personalized terminal cannot. No new SLR dependency or CI.
+
+
+## 2026-12-07 — physical separator compilation and coupled sewn reference
+
+Proof counterpart: DASHI #1578
+[updated P0 roadmap](https://github.com/chboishabba/dashi_agda/blob/2fe201c6cf37a5e27896e09ed1ed6df1cdb70ca2/Docs/roadmaps/SeaMeInItMorphologyHyperfabric20261206.md).
+JMD/DASHI owns the integration; classical Schur/domain decomposition,
+linear triangle FEM and unilateral contact retain their prior-art
+ownership. #1291 original typed pants-gluing owner and #1579 original
+cube/directional owner are donors, not merged or modified.
+
+- separator_design.py: actual nodal separator sets from shared
+  face incidence; centroid-based nonary partition in declared
+  partition coordinates; each face is owned once, with its independent
+  rest UV; nodal (xyz,T) choices, local membrane and geometry-dependent
+  conduction functional. Indexed shared-state joins and same-trace
+  minimum feed existing solve_interface_tree; selected node payloads
+  reopen globally. Exact Fraction sum of numerical face objectives.
+- Explicit oriented cut seam assembly: actual source face/boundary
+  incidence verified, only declared seam endpoint pairs unioned,
+  chart-to-assembly and independent rest UV retained. Ideal no-slip
+  zero thermal resistance only. Coincident source labels do not merge.
+- Steady sheet conduction: assemble K_f=k A B G^-1 B^T, reject
+  unanchored connected components, Schur eliminate interior nodes,
+  reconstruct and evaluate original heat residual. Dense reference.
+- membrane_equilibrium.py: same existing energy/gradient solver extended
+  to per-face rest charts and optional unilateral Cartesian nodal
+  lower bounds. Projected descent and signed nonnegative contact
+  reactions, independent fixed-coordinate reactions. Actual sewn
+  equilibrium, not a general body-surface contact solver.
+- solve_coupled_cut: steady thermal and mechanical solves alternate on
+  the same assembled nodes, with temperature-dependent face laws.
+  Both original residuals rechecked at the final common state. No
+  promotion on iteration budget, no global stability claim.
+
+### Actual isolated execution
+
+15 pytest regressions passed in 0.45s, seven new + eight previous.
+Exact Git blobs in isolated namespace:
+separator_design.py a4fd10add32ec51c6b6c5990570f489f592560be;
+membrane_equilibrium.py 85c5b11449c200e60b70f44266541a3b24a1f808;
+test_separator_design.py a7f795b7ff5e10836c8bf9749d6899bda5020ed6.
+Dependencies are the prior fingerprint-matched extracted joint_metric,
+triadic_field, pointwise_reduction and material_geometry functions,
+plus prior exact material_atlas and tests (see preceding entry).
+The new seam fixtures supply cut-chart-shaped SimpleNamespace objects,
+not the full cut-domain producer or full package.
+
+Nine-node, eight-triangle mesh, 81 full state combinations, independent
+exhaustive reference minimum 2.0. Depths 0/1/2 equal the reference
+exactly; compiler trials 81/850/2417 (trial is a leaf assignment or
+compatible join extension, not a whole state). Initial naive Cartesian
+join exceeded 100000 trials; prefix-only checks reduced to 9922/11561
+at depth 1/2; indexed join further reduced to 850/2417. On this small
+fixture still more trials than exhaustive assignments, not a speedup
+claim. Explicit insufficient budget refused.
+
+Schur thermal fixture: eliminate interior 1,7, keep separator 4, 2 W
+applied heat, free residual max 5.684341886080802e-14 W, agreement with
+monolithic thermal solve. Floating component refused. Six cut nodes
+remain separate without seam; four after declared seam. Independent
+rest scale retained. Unilateral fixture .231 N reaction and zero
+penetration. Coupled synthetic two-panel fixture .1 N load, final node
+x=1.02775834 m, T=310.41827501 K; two outer iterations; final free force
+8.573211232598688e-8 N, heat 5.684341886080802e-14 W. Zero-step
+mechanical budget refuses convergence. No human body or coupon inference.
+
+### Remaining production path
+
+G1–2 actual accepted personal capture and G4 actual ROM unchanged.
+G3 cross-remesh common refinement and source-bound registration remain.
+G5 real ROM residuals and calibrated material/body demand remain.
+G6/G7 finite mesh separator compiler available; actual whole-body
+partition coordinates, scalable sparse elimination, cut-chain and
+footprint geometry, A/B readback still required.
+G8 actual body-surface contact/friction, bending, seam compliance,
+transient thermal, calibrated law and process constraints remain.
+The existing partition_from_design_candidates does not automatically
+run solve_coupled_cut or compile_welded_cut_design; next weld these
+consumers to actual motion/history, candidate process and final CAD
+geometry without double-counting mechanical energy. G9 fabrication,
+physical wear, heat, fatigue and safety remain unpaid.
+No Agda kernel, complete package, CI, merge, SLR or physical acceptance.
