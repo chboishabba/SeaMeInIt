@@ -134,7 +134,7 @@ def compile_nodal_design(uv, faces, candidates, laws, conductance, *,
                 groups[parent+(int(3*y+x),)].append(fid)
     all_faces=set(range(len(faces)))
     def nodes(ids):
-        return set(faces[list(ids)].ravel()) if ids else set()
+        return set(map(int,faces[list(ids)].ravel())) if ids else set()
     separators={p:tuple(sorted(nodes(ids)&nodes(all_faces-set(ids))))
                 for p,ids in groups.items()}
     tables={}
