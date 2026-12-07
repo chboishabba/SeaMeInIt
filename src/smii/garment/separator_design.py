@@ -51,8 +51,22 @@ def solve_thermal_separator(xyz, faces, conductance, fixed_k, heat_w, separator)
             or any(not np.isfinite(t) or t<=0 for t in fixed_k.values())):
         raise ValueError("invalid thermal domain")
     K=np.zeros((n,n))
+    neighbors=[set() for _ in range(n)]
     for face,ki in zip(faces,k):
         K[np.ix_(face,face)] += thermal_face_matrix(xyz[face],ki)
+        for v in face:
+            neighbors[v].update(int(j) for j in face if j!=v)
+    # Explicit anchor reachability: a floating component is singular even
+    # when numerical Cholesky happens to accept a rounded zero pivot.
+    reached=set(fixed_k)
+    pending=list(reached)
+    while pending:
+        v=pending.pop()
+        for j in neighbors[v]-reached:
+            reached.add(j)
+            pending.append(j)
+    if len(reached)!=n:
+        raise ValueError("thermal component lacks a Dirichlet anchor")
     fixed=sorted(fixed_k)
     free=sorted(set(range(n))-set(fixed))
     b=sorted(set(separator))
@@ -274,7 +288,10 @@ def welded_cut_incidence(domain, uv_by_chart):
         def endpoints(side):
             c,a,b,f=side
             chart=domain.charts[c]
-            if (f not in chart.source_face_ids
+            if f not in chart.source_face_ids:
+                raise ValueError("seam not on declared oriented boundary")
+            tri=tuple(chart.faces[list(chart.source_face_ids).index(f)])
+            if (not any((a,b)==pair for pair in zip(tri,tri[1:]+tri[:1]))
                     or not any((a,b) in zip(loop,loop[1:]+loop[:1])
                                for loop in chart.boundary_cycles)):
                 raise ValueError("seam not on declared oriented boundary")
