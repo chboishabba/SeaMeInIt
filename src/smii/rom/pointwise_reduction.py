@@ -91,6 +91,7 @@ def reopen_point(
     payload: Mapping, projector: KernelProjector, field: str,
     indices: Sequence[int], barycentric: Sequence[float],
     *, edge_difference: bool = False,
+    vertex_error_bounds=None,
 ) -> dict:
     """Evaluate sample-wise before reduction, including interpolation.
 
@@ -117,4 +118,60 @@ def reopen_point(
         "barycentric": list(barycentric),
         "consumer": "samplewise_absolute_edge_difference" if edge_difference else "samplewise_point",
     })
+    if vertex_error_bounds is not None:
+        bounds = np.asarray(vertex_error_bounds,dtype=float)
+        if (bounds.shape != (len(terms),projector.vertex_count)
+                or not np.isfinite(bounds).all() or np.any(bounds < 0)):
+            raise ValueError("invalid same-carrier residual bounds")
+        if edge_difference:
+            errors = bounds[:,indices[0]] + bounds[:,indices[1]]
+        else:
+            errors = bounds[:,np.asarray(indices)] @ np.asarray(barycentric,dtype=float)
+        result["samplewise_absolute_error_bounds"] = errors.tolist()
+        result["consumer_intervals"] = samplewise_consumer_bounds(
+            values,errors,[t.effective_weight for t in terms])
+    return result
+
+
+def projection_error_samples(matrix, coefficients, source_values):
+    """Measured absolute reconstruction residual on the same finite carrier.
+
+    One row per admitted movement. Source must be the actual uncompressed
+    field in the same ordering and units; this is not a continuous bound.
+    """
+    b = np.asarray(matrix, dtype=float)
+    c = np.asarray(coefficients, dtype=float)
+    f = np.asarray(source_values, dtype=float)
+    if (b.ndim != 2 or c.ndim != 2 or f.shape != (c.shape[0],b.shape[0])
+            or c.shape[1] != b.shape[1] or not f.size
+            or not all(np.isfinite(a).all() for a in (b,c,f))):
+        raise ValueError("inconsistent projection/source arrays")
+    err = np.abs(f - c @ b.T)
+    if not np.isfinite(err).all():
+        raise ValueError("nonfinite reconstruction residual")
+    return err
+
+
+def samplewise_consumer_bounds(values, errors, weights):
+    """Finite mean/peak/variance intervals for supplied absolute error bounds.
+
+    Peaks include all samples, even those with zero task weight.
+    Variance uses the weighted pairwise identity via a centered L2 bound.
+    Floating-point evaluation, not interval-arithmetic roundoff certification.
+    """
+    v,e,w = (np.asarray(a,dtype=float) for a in (values,errors,weights))
+    if (v.ndim != 1 or not v.size or e.shape != v.shape or w.shape != v.shape
+            or not all(np.isfinite(a).all() for a in (v,e,w))
+            or np.any(e < 0) or np.any(w < 0) or not np.isfinite(w.sum()) or w.sum() <= 0):
+        raise ValueError("invalid samplewise error or measure")
+    w = w/w.sum()
+    mean = float(w @ v)
+    mean_error = float(w @ e)
+    std = float(np.sqrt(w @ (v-mean)**2))
+    std_error = float(np.sqrt(w @ e**2))
+    result = {"mean":(mean-mean_error,mean+mean_error),
+              "peak":(float(np.max(v-e)),float(np.max(v+e))),
+              "variance":(max(0.,std-std_error)**2,(std+std_error)**2)}
+    if not np.isfinite(list(result.values())).all():
+        raise ValueError("nonfinite consumer bounds")
     return result
