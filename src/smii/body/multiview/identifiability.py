@@ -189,7 +189,52 @@ def linear_consumer_uncertainty(
     }
 
 
+def profile_shape_jacobian(
+    shape_jacobian: FloatArray, nuisance_jacobian: FloatArray,
+    *, rank_relative_threshold: float = 1e-10,
+) -> tuple[FloatArray, dict[str, object]]:
+    """Remove the locally free camera/pose response space from shape evidence.
+
+    This is an SVD diagnostic of the declared linearization, not a nonlinear
+    identification certificate. Truncated nuisance directions remain a
+    numerical residual; do not treat the reported rank as a hard guarantee.
+    """
+    j = np.asarray(shape_jacobian, dtype=np.float64)
+    n = np.asarray(nuisance_jacobian, dtype=np.float64)
+    if (j.ndim != 2 or n.ndim != 2 or j.shape[0] != n.shape[0]
+            or not j.shape[0] or not j.shape[1]
+            or not np.isfinite(j).all() or not np.isfinite(n).all()
+            or not 0 < rank_relative_threshold < 1):
+        raise ValueError("invalid shape/nuisance Jacobians")
+    if n.shape[1]:
+        u, singular, _ = np.linalg.svd(n, full_matrices=False)
+        cutoff = singular[0] * rank_relative_threshold
+        rank = int(np.count_nonzero(singular > cutoff))
+        retained = u[:, :rank]
+        profiled = j - retained @ (retained.T @ j)
+        omitted = float(singular[rank]) if rank < len(singular) else 0.
+    else:
+        rank = 0
+        profiled = j.copy()
+        omitted = 0.
+    shape_singular = np.linalg.svd(j, compute_uv=False)
+    profiled_singular = np.linalg.svd(profiled, compute_uv=False)
+    # Use the original response scale, otherwise roundoff after complete
+    # nuisance cancellation can manufacture a full apparent rank.
+    cutoff_shape = float(shape_singular[0]) * rank_relative_threshold
+    return profiled, {
+        "nuisance_rank": rank,
+        "omitted_nuisance_operator_norm": omitted,
+        "shape_singular_values": shape_singular.tolist(),
+        "profiled_shape_singular_values": profiled_singular.tolist(),
+        "profiled_shape_rank": int(np.count_nonzero(profiled_singular > cutoff_shape)),
+        "shape_parameter_count": j.shape[1],
+        "relative_threshold": rank_relative_threshold,
+    }
+
+
 __all__ = [
+    "profile_shape_jacobian",
     "linear_consumer_uncertainty",
     "IdentifiabilitySpectrum",
     "analyze_identifiability",
