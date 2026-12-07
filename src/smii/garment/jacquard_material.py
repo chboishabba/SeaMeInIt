@@ -207,3 +207,69 @@ def verify_bound_chart(patch,chart,uv_m):
                            patch.crossing_uv_m[r,c],rtol=0,atol=1e-10):
             raise ValueError("crossing fails chart readback")
     return True
+
+
+@dataclass(frozen=True)
+class WeaveProcessEnvelope:
+    """Declared finite process limits, not a universal loom model.
+
+    Width is relaxed patch width, not reed width. Float limits count
+    consecutive crossings in either face direction on this finite patch;
+    joining repeats or neighboring patches requires separate continuity.
+    Feed-force bounds are actual supplied N, never inferred from density.
+    """
+    max_relaxed_width_m: float
+    max_warp_ends: int
+    max_weft_picks: int
+    max_warp_float_picks: int
+    max_weft_float_ends: int
+    warp_feed_range_n: tuple[float,float]
+    weft_feed_range_n: tuple[float,float]
+
+    def __post_init__(self):
+        counts = (self.max_warp_ends,self.max_weft_picks,
+                  self.max_warp_float_picks,self.max_weft_float_ends)
+        if (any(type(x) is not int or x < 1 for x in counts)
+                or not np.isfinite(self.max_relaxed_width_m) or self.max_relaxed_width_m <= 0):
+            raise ValueError("invalid process envelope")
+        for limits in (self.warp_feed_range_n,self.weft_feed_range_n):
+            if len(limits)!=2 or not np.isfinite(limits).all() or not 0 <= limits[0] <= limits[1]:
+                raise ValueError("invalid process force envelope")
+
+
+def _longest_crossing_run(word):
+    longest = run = 1
+    for a,b in zip(word,word[1:]):
+        run = run+1 if a==b else 1
+        longest = max(longest,run)
+    return longest
+
+
+def check_weave_process(patch, chart, uv_m, envelope):
+    """Check an actual chart-bound finite patch against supplied limits.
+
+    This does not certify loom take-up, reed width, selvage, yarn path,
+    neighboring-patch continuity or effective mechanical response.
+    """
+    verify_bound_chart(patch,chart,uv_m)
+    rows,cols=patch.crossings.shape
+    warp_run=max(_longest_crossing_run(word) for word in patch.crossings.T)
+    weft_run=max(_longest_crossing_run(word) for word in patch.crossings)
+    reasons=[]
+    if patch.width_m>envelope.max_relaxed_width_m:
+        reasons.append("relaxed_width")
+    if cols>envelope.max_warp_ends or rows>envelope.max_weft_picks:
+        reasons.append("end_pick_capacity")
+    if warp_run>envelope.max_warp_float_picks or weft_run>envelope.max_weft_float_ends:
+        reasons.append("crossing_run")
+    control=patch.spatial_control
+    for name,limits in (("warp_feed_tension_n",envelope.warp_feed_range_n),
+                        ("weft_feed_tension_n",envelope.weft_feed_range_n)):
+        field=None if control is None else getattr(control,name)
+        if field is None:
+            reasons.append("unknown_"+name)
+        elif np.any(field<limits[0]) or np.any(field>limits[1]):
+            reasons.append(name)
+    return {"within_declared_envelope":not reasons,"reasons":tuple(reasons),
+            "max_warp_run_picks":warp_run,"max_weft_run_ends":weft_run,
+            "patch":patch,"promotion":0}
