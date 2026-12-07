@@ -177,6 +177,7 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
             result["source_xyz_m"]=result["xyz_m"][inverse].copy()
             result["source_temperature_k"]=result["thermal"]["temperature_k"][inverse].copy()
             result["assembly_to_source"]=order.copy()
+            result["seam_source_edges"]=tuple(sorted(domain.seam_pairs))
             if not history_gate(row,deepcopy(result)):
                 return None
             e=float(result["mechanical"]["response"]["energy_j"].sum())
@@ -188,3 +189,90 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
         return {"objective_j":float(np.asarray(weights)@energy),
                 "history_energy_j":tuple(energy),"histories":tuple(reports),"promotion":0}
     return evaluate
+
+
+def demand_upper(row, field):
+    """Conservative finite source-field upper enclosure, not a continuous bound."""
+    d=row.demand[field]
+    upper=d["reconstructed"]+d["absolute_error"]
+    if not np.isfinite(upper).all():
+        raise ValueError("nonfinite upper demand")
+    return np.maximum(upper,d["actual"])
+
+
+def demand_lower(row, field):
+    d=row.demand[field]
+    lower=d["reconstructed"]-d["absolute_error"]
+    if not np.isfinite(lower).all():
+        raise ValueError("nonfinite lower demand")
+    return np.minimum(lower,d["actual"])
+
+
+def finite_demand_gate(row, report, *, temperature_cap_field=None,
+                       line_force_floor_field=None, source_directions=None,
+                       seam_risk_field=None, seam_risk_threshold=None,
+                       seam_footprint_radius_m=None):
+    """Explicit finite physical consumers on the solved SOURCE carrier.
+
+    Temperature cap is a nodal absolute K field (piecewise-linear model).
+    Line force floor is N/m, constant achieved triangle resultant checked
+    against the largest upper nodal demand on each triangle. Direction is
+    an explicit nonzero coefficient pair in the ordered current edge basis
+    (x1-x0,x2-x0), not a world axis or inferred anatomical direction.
+    Seam risk is a declared scalar P1 field; every face whose upper nodal
+    risk exceeds the threshold is conservatively considered risky. A
+    centroid/triangle-radius lower distance bound rejects seam footprints
+    that could touch those faces in the solved world embedding. This is
+    a conservative Euclidean broad phase for a surface-distance footprint,
+    not a collision, pressure, chafe, continuous ROM or calibrated model.
+    """
+    if all(v is None for v in (temperature_cap_field,line_force_floor_field,seam_risk_field)):
+        raise ValueError("at least one explicit physical demand consumer required")
+    if not report["converged"]:
+        return False
+    if temperature_cap_field is not None:
+        cap=demand_lower(row,temperature_cap_field)
+        if np.any(cap<=0):
+            raise ValueError("temperature cap must be absolute K")
+        if np.any(report["source_temperature_k"]>cap):
+            return False
+    order=np.asarray(report["assembly_to_source"])
+    faces=order[report["assembly"]["faces"]]
+    xyz=np.asarray(report["source_xyz_m"])
+    triangles=xyz[faces]
+    if line_force_floor_field is not None:
+        directions=np.asarray(source_directions,dtype=float)
+        if directions.shape!=(len(faces),2) or not np.isfinite(directions).all():
+            raise ValueError("explicit direction per ordered source face required")
+        edges=triangles[:,1:]-triangles[:,:1]
+        v=np.einsum("fi,fij->fj",directions,edges)
+        norm=np.linalg.norm(v,axis=1)
+        if not np.isfinite(norm).all() or np.any(norm<=0):
+            raise ValueError("singular source direction")
+        v=v/norm[:,None]
+        N=report["mechanical"]["response"]["current_line_force_n_per_m"]
+        achieved=np.einsum("fi,fij,fj->f",v,N,v)
+        floor=demand_upper(row,line_force_floor_field)
+        if np.any(floor<0):
+            raise ValueError("line force floor must be nonnegative N/m")
+        if not np.isfinite(achieved).all() or np.any(achieved<floor[faces].max(axis=1)):
+            return False
+    if seam_risk_field is not None:
+        if (seam_risk_threshold is None or seam_footprint_radius_m is None
+                or not np.isfinite([seam_risk_threshold,seam_footprint_radius_m]).all()
+                or seam_footprint_radius_m<0):
+            raise ValueError("explicit seam risk threshold and footprint radius required")
+        risky=triangles[demand_upper(row,seam_risk_field)[faces].max(axis=1)>seam_risk_threshold]
+        if len(risky):
+            center=risky.mean(axis=1)
+            radius=np.linalg.norm(risky-center[:,None,:],axis=2).max(axis=1)
+            for a,b in report["seam_source_edges"]:
+                edge=xyz[b]-xyz[a]
+                length2=float(edge@edge)
+                if not np.isfinite(length2) or length2<=0:
+                    return False
+                t=np.clip((center-xyz[a])@edge/length2,0.,1.)
+                distance=np.linalg.norm(center-(xyz[a]+t[:,None]*edge),axis=1)
+                if not np.isfinite(distance).all() or np.any(distance<=radius+seam_footprint_radius_m):
+                    return False
+    return True
