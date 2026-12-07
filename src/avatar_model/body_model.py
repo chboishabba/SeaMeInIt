@@ -160,6 +160,13 @@ class BodyModel:
     ) -> None:
         self._provider.adjust_pose(body_pose=body_pose, global_orient=global_orient, transl=transl)
 
+    def forward_parameters(self, parameters: Mapping[str, Tensor], **kwargs: object) -> _SMPLXOutput:
+        """Use the provider's explicit differentiable path or refuse."""
+        evaluate = getattr(self._provider, "forward_parameters", None)
+        if not callable(evaluate):
+            raise NotImplementedError("Provider has no functional parameter evaluator")
+        return evaluate(parameters, **kwargs)
+
     def forward(self, **kwargs: object) -> _SMPLXOutput:
         return self._provider.forward(**kwargs)
 
