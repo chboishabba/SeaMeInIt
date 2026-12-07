@@ -192,6 +192,7 @@ class FullSuitPartitioner:
         """
         from .cut_domain import incidence, select_cut_domain_result
         from .joint_metric import evaluate_domain
+        from ..meshing.material_atlas import material_charts_for_cut
         from .pattern_model import GarmentRegion, SeamSide, SeamConnection, BoundaryKind
 
         xyz = np.asarray(vertices,dtype=float)
@@ -225,8 +226,13 @@ class FullSuitPartitioner:
         key, domain, result = best
         charts = []
         regions = []
+        material_atlas = {}
         for cid, (chart,uv) in enumerate(zip(domain.charts,result["uv_m"])):
             name = f"derived_{cid}"
+            source_charts = material_charts_for_cut(xyz,tri,chart,uv)
+            if material_atlas.keys() & source_charts.keys():
+                raise ValueError("selected charts overlap source-face ownership")
+            material_atlas.update({fid:(name,local) for fid,local in source_charts.items()})
             ids = np.asarray(chart.source_face_ids,dtype=np.int64)
             regions.append(GarmentRegion(name,ids,material_id,(0.,0.,0.)))
             charts.append(PatternChart(
@@ -234,6 +240,8 @@ class FullSuitPartitioner:
                 tuple(np.asarray(loop,dtype=np.int64) for loop in chart.boundary_cycles),
                 chart.source_vertex_ids,
             ))
+        if set(material_atlas) != set(range(len(tri))):
+            raise ValueError("selected material atlas does not cover source faces")
         seams = []
         boundaries = {}
         for e,sides in domain.seam_pairs.items():
@@ -252,6 +260,7 @@ class FullSuitPartitioner:
                                   tuple(charts),tuple(seams),boundaries)
         return pattern, {"promotion":0,"selected_cut":key[1],
                          "comparisons":comparisons,"evaluation":result,
+                         "material_atlas":material_atlas,
                          "claim":"diagnostic metric/cut realization, contact and manufacture not accepted"}
 
 
