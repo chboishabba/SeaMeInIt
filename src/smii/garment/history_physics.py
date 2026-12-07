@@ -6,6 +6,7 @@ All accepted ordinals, including zero-weight samples, must be present.
 from dataclasses import dataclass
 from copy import deepcopy
 from types import MappingProxyType
+from hashlib import sha256
 import numpy as np
 
 from .separator_design import welded_cut_incidence, solve_coupled_cut
@@ -33,7 +34,17 @@ def _array(value, shape, *, boolean=False):
     return a
 
 
-def bind_rom_histories(aggregation, projector, source_histories, required_fields, node_count):
+def carrier_digest(vertices, faces):
+    h=sha256()
+    for value,dtype in ((vertices,"<f8"),(faces,"<i8")):
+        a=np.ascontiguousarray(value,dtype=dtype)
+        h.update(np.asarray(a.shape,dtype="<i8").tobytes())
+        h.update(a.tobytes())
+    return h.hexdigest()
+
+
+def bind_rom_histories(aggregation, projector, source_histories, required_fields, node_count,
+                       *, source_carrier_sha256):
     """Bind exact original admitted ordinal/pose identities and field residuals.
 
     source_histories[(ordinal, pose_id)] contains xyz_m, applied_n,
@@ -57,7 +68,10 @@ def bind_rom_histories(aggregation, projector, source_histories, required_fields
         for row in rows:
             key=(row.ordinal,row.pose_id)
             w=float(row.effective_weight)
-            if (key in by_key or not np.isfinite(w) or w<0
+            if (type(row.ordinal) is not int or not isinstance(row.pose_id,str)
+                    or not row.pose_id or key in by_key
+                    or not np.isfinite([row.base_weight,row.task_weight,w]).all()
+                    or min(row.base_weight,row.task_weight,w)<0
                     or not np.isclose(w,row.base_weight*row.task_weight,rtol=1e-12,atol=0)):
                 raise ValueError("invalid original ROM term")
             if key in weights and weights[key]!=w:
@@ -78,6 +92,11 @@ def bind_rom_histories(aggregation, projector, source_histories, required_fields
     for ordinal,pose_id in sorted(keys):
         key=(ordinal,pose_id)
         raw=source_histories[key]
+        if raw.get("source_carrier_sha256")!=source_carrier_sha256:
+            raise ValueError("history references a different source carrier")
+        if (any(type(v) is not int or not 0<=v<n for v in raw["fixed_k"])
+                or any(type(v) is not int or not 0<=v<n for v in raw["separator"])):
+            raise ValueError("invalid source thermal node identity")
         xyz=_array(raw["xyz_m"],(n,3))
         source={"applied_n":_array(raw["applied_n"],(n,3)),
                 "free_mask":_array(raw["free_mask"],(n,3),boolean=True),
@@ -132,7 +151,11 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
         assembly=welded_cut_incidence(domain,uv)
         order=assembly_source_order(domain,assembly,len(bound[0].xyz_m))
         inverse=np.argsort(order)
-        conductivity=conductance_for_design(design_id,domain,tuple(a.copy() for a in uv),laws)
+        conductivity=np.array(conductance_for_design(design_id,domain,tuple(a.copy() for a in uv),laws),
+                              dtype=float,copy=True)
+        if (conductivity.shape!=(len(laws),) or not np.isfinite(conductivity).all()
+                or np.any(conductivity<=0)):
+            raise ValueError("invalid design-specific sheet conductance")
         reports=[]
         energy=[]
         for row in bound:
