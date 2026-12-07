@@ -180,58 +180,27 @@ def _panel_topology_summary(
     faces: np.ndarray,
     seam_edges: Sequence[Edge],
 ) -> PanelTopologySummary:
-    seam_edge_set = set(seam_edges)
-    face_tuples = [tuple(int(v) for v in face) for face in np.asarray(faces, dtype=int)]
-    edge_to_faces: dict[Edge, list[int]] = defaultdict(list)
-    for face_idx, face in enumerate(face_tuples):
-        for edge in _face_edges(face):
-            edge_to_faces[edge].append(face_idx)
+    from smii.garment.cut_domain import materialize_cut_domain
 
-    face_graph: dict[int, set[int]] = defaultdict(set)
-    for edge, face_indices in edge_to_faces.items():
-        if edge in seam_edge_set:
-            continue
-        if len(face_indices) != 2:
-            continue
-        a, b = face_indices
-        face_graph[a].add(b)
-        face_graph[b].add(a)
-
-    face_counts: list[int] = []
-    boundary_counts: list[int] = []
-    panels_are_disks = True
-    remaining_faces = set(range(len(face_tuples)))
-    while remaining_faces:
-        start = min(remaining_faces)
-        remaining_faces.remove(start)
-        component_face_indices = {start}
-        queue: deque[int] = deque([start])
-        while queue:
-            face_idx = queue.popleft()
-            for neighbor in sorted(face_graph.get(face_idx, ())):
-                if neighbor in remaining_faces:
-                    remaining_faces.remove(neighbor)
-                    component_face_indices.add(neighbor)
-                    queue.append(neighbor)
-        component_faces = tuple(face_tuples[idx] for idx in sorted(component_face_indices))
-        component_vertices = {vertex for face in component_faces for vertex in face}
-        component_edges = {
-            edge
-            for face in component_faces
-            for edge in _face_edges(face)
-            if edge not in seam_edge_set
-        }
-        face_edge_counts = Counter(edge for face in component_faces for edge in _face_edges(face))
-        face_counts.append(len(component_faces))
-        boundary_counts.append(sum(1 for count in face_edge_counts.values() if count == 1))
-        chi = len(component_vertices) - len(component_edges) + len(component_faces)
-        if chi < 1:
-            panels_are_disks = False
+    # Only incidence is tested here; physical mesh geometry is tested in
+    # the later chart/material stages. Never subtract cut edges from Euler
+    # counts without duplicating the appropriate face corners.
+    try:
+        domain = materialize_cut_domain(
+            np.zeros((vertex_count, 3)), faces, seam_edges
+        )
+    except ValueError:
+        return PanelTopologySummary(0, [], [], False)
     return PanelTopologySummary(
-        panel_count=len(face_counts),
-        face_counts=face_counts,
-        boundary_edge_counts=boundary_counts,
-        panels_are_disks=panels_are_disks and bool(face_counts),
+        panel_count=len(domain.charts),
+        face_counts=[len(chart.faces) for chart in domain.charts],
+        boundary_edge_counts=[
+            sum(len(loop) for loop in chart.boundary_cycles)
+            for chart in domain.charts
+        ],
+        panels_are_disks=bool(domain.charts) and all(
+            chart.is_disk for chart in domain.charts
+        ),
     )
 
 
