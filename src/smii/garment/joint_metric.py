@@ -90,6 +90,8 @@ def metric_response(uv, local_faces, posed_vertices, law: MembraneLaw):
         return {"stretch":np.concatenate([p["stretch"] for p in parts]),
                 "cosine":np.concatenate([p["cosine"] for p in parts]),
                 "energy_j":np.concatenate([p["energy_j"] for p in parts]),
+                "second_piola_n_per_m":np.concatenate([p["second_piola_n_per_m"] for p in parts]),
+                "current_line_force_n_per_m":np.concatenate([p["current_line_force_n_per_m"] for p in parts]),
                 "admissible":all(p["admissible"] for p in parts)}
     u = np.asarray(uv,dtype=float)[local_faces]
     p = np.asarray(posed_vertices,dtype=float)[local_faces]
@@ -114,15 +116,30 @@ def metric_response(uv, local_faces, posed_vertices, law: MembraneLaw):
     energy = energy_density * determinant / 2
     if not np.isfinite(energy).all() or np.any(energy < 0):
         raise ValueError("nonfinite or negative membrane energy")
+    # dW/dE for the SAME declared Green strain energy. Off-diagonal
+    # terms use the symmetric-tensor contraction (gamma=2 E12).
+    # S is a reference-area membrane resultant; F S F^T / J is its
+    # current-area, world-frame pushforward (N/m), NOT contact pressure.
+    second_piola = np.empty_like(metric)
+    second_piola[:,0,0] = law.warp*e0 + law.coupling*e1
+    second_piola[:,1,1] = law.weft*e1 + law.coupling*e0
+    second_piola[:,0,1] = second_piola[:,1,0] = law.shear*engineering_shear
+    area_ratio = np.sqrt(np.linalg.det(metric))
+    current = (fg @ second_piola @ fg.transpose(0,2,1))/area_ratio[:,None,None]
+    if not np.isfinite(current).all() or not np.isfinite(second_piola).all():
+        raise ValueError("nonfinite membrane resultant")
     admissible = (np.all(stretch >= law.min_stretch)
                   and np.all(stretch <= law.max_stretch)
                   and np.all(np.abs(cosine) <= law.max_abs_cosine))
     return {"stretch":stretch,"cosine":cosine,"energy_j":energy,
+            "second_piola_n_per_m":second_piola,
+            "current_line_force_n_per_m":current,
             "admissible":bool(admissible)}
 
 
 def evaluate_domain(domain: CutDomain, motions, weights, law_for_chart,
-                    *, seam_weight_j_per_m, max_relative_seam_mismatch):
+                    *, seam_weight_j_per_m, max_relative_seam_mismatch,
+                    chart_geometry=None, response_admissible=None):
     """Solve every chart, evaluate the same admitted motions, compare seam sides.
 
     Returns None on geometric/material refusal. All admitted motions (even
@@ -142,11 +159,15 @@ def evaluate_domain(domain: CutDomain, motions, weights, law_for_chart,
     w = w / w.sum()
     charts_uv = []
     local_energy = []
+    local_response = []
     reflections = []
     for chart_id, chart in enumerate(domain.charts):
         if not chart.is_disk or max(chart.source_vertex_ids) >= motion.shape[1]:
             return None
-        uv = solve_sparse_lscm(chart.vertices, chart.faces)
+        uv = (solve_sparse_lscm(chart.vertices, chart.faces) if chart_geometry is None
+              else np.asarray(chart_geometry(chart_id,chart),dtype=float))
+        if uv.shape != (len(chart.vertices),2):
+            return None
         if not np.isfinite(uv).all():
             return None
         xyz = uv[chart.faces]
@@ -164,6 +185,7 @@ def evaluate_domain(domain: CutDomain, motions, weights, law_for_chart,
             if len(law) != len(chart.faces):
                 raise ValueError("material field must match ordered chart faces")
         terms = []
+        responses = []
         for i, pose in enumerate(motion):
             try:
                 result = metric_response(uv,chart.faces,pose[chart.source_vertex_ids],law)
@@ -171,9 +193,13 @@ def evaluate_domain(domain: CutDomain, motions, weights, law_for_chart,
                 return None
             if not result["admissible"]:
                 return None
+            if response_admissible is not None and not response_admissible(chart_id,chart,i,result):
+                return None
             terms.append(w[i]*result["energy_j"])
+            responses.append(result)
         charts_uv.append(uv)
         local_energy.append(np.stack(terms))
+        local_response.append(tuple(responses))
         reflections.append(reflected)
     seam_length = 0.
     mismatches = {}
@@ -192,6 +218,7 @@ def evaluate_domain(domain: CutDomain, motions, weights, law_for_chart,
         return None
     return {"score_j":score,"uv_m":tuple(charts_uv),
             "movement_face_energy_j":tuple(local_energy),
+            "movement_face_response":tuple(local_response),
             "chart_reflections":tuple(reflections),"seam_mismatch":mismatches,
             "seam_length_m":seam_length,
             "claim":"evaluated membrane reference; no contact or manufacturing promotion"}
