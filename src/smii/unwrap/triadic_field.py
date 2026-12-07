@@ -88,3 +88,63 @@ def reopen_residual(values, fit):
     coarse = fit.decode()
     return [[Fraction(x)-coarse[r][c] for c,x in enumerate(row)]
             for r,row in enumerate(values)]
+
+
+@dataclass(frozen=True)
+class InterfaceOption:
+    # Boundary state and required child states are discrete producer codes.
+    # Local cost includes every cross-child term charged at this node.
+    state: str
+    cost: Fraction
+    payload: object
+    child_states: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class InterfacePlan:
+    address: tuple[int, ...]
+    option: InterfaceOption
+    children: tuple["InterfacePlan", ...]
+    total: Fraction
+
+
+def solve_interface_tree(options, *, root_state=None):
+    """Exact finite min-plus elimination over a declared nine-child tree.
+
+    For each coarse cell retain a table indexed by its boundary state.
+    A split requires ALL nine child states and a supplied local coupling
+    cost. A missing state is infeasible, not zero. A terminal option is a
+    complete feasible coarse realization on that cell. This solves only
+    the enumerated family; all nonlocal interactions must be retained in
+    the separator states or charged at an ancestor by the producer.
+    """
+    options = {tuple(k):tuple(v) for k,v in options.items()}
+    if () not in options or any(any(type(i) is not int or not 0 <= i < 9 for i in k)
+                                 or (k and k[:-1] not in options) for k in options):
+        raise ValueError("invalid rooted nonary option tree")
+    tables = {}
+    for addr in sorted(options,key=lambda k:(-len(k),k)):
+        table = {}
+        for opt in options[addr]:
+            if (not isinstance(opt, InterfaceOption) or not isinstance(opt.state,str)
+                    or not opt.state or type(opt.cost) not in (int,Fraction)
+                    or opt.cost < 0 or len(opt.child_states) not in (0,9)
+                    or any(not isinstance(s,str) or not s for s in opt.child_states)):
+                raise ValueError("invalid interface option")
+            child_plans = ()
+            if opt.child_states:
+                if any(addr+(i,) not in tables for i in range(9)):
+                    raise ValueError("split lacks nine child domains")
+                child_plans = tuple(tables[addr+(i,)].get(s)
+                                    for i,s in enumerate(opt.child_states))
+                if any(p is None for p in child_plans):
+                    continue
+            cost = Fraction(opt.cost) + sum((p.total for p in child_plans),Fraction(0))
+            plan = InterfacePlan(addr,opt,child_plans,cost)
+            old = table.get(opt.state)
+            if old is None or cost < old.total:
+                table[opt.state] = plan
+        tables[addr] = table
+    if root_state is not None:
+        return tables[()].get(root_state)
+    return min(tables[()].values(),key=lambda p:(p.total,p.option.state),default=None)
