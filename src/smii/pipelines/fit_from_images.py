@@ -674,7 +674,17 @@ def _calibrate_reprojection_measurements(
 
 
 def _regression_consistency_flags(result: SMPLXRegressionResult) -> tuple[str, ...]:
-    flags: list[str] = []
+    flags: list[str] = [
+        flag for flag in result.consistency_flags
+        if flag.startswith("reprojection_fallback:")
+    ]
+    if result.fit_mode.startswith("reprojection"):
+        probe = (result.optimization_report or {}).get("differential_transport")
+        if not isinstance(probe, Mapping) or not all(
+            isinstance(probe.get(phase), Mapping) and probe[phase].get("checks")
+            for phase in ("initial", "final")
+        ):
+            flags.append("reprojection:differential_non_finite_or_absent_evidence")
     if result.detector == "bbox":
         flags.append("detector:bbox_coarse_fallback")
 
@@ -746,7 +756,11 @@ def finalize_regression_diagnostics(result: SMPLXRegressionResult) -> SMPLXRegre
     status = _consistency_status(flags)
     return replace(
         result,
-        trust_level=_trust_level(result.detector, status),
+        trust_level=(
+            "coarse" if status != "FAIL" and any(
+                flag.startswith("reprojection_fallback:") for flag in flags
+            ) else _trust_level(result.detector, status)
+        ),
         consistency_status=status,
         consistency_flags=flags,
     )
@@ -1600,10 +1614,10 @@ def regress_smplx_from_images(
                 model_type=model_type,
                 gender=gender,
             )
-        except Exception as exc:
-            from .differential_fit import DifferentialTransportError
-
-            if fit_mode != "auto" or isinstance(exc, DifferentialTransportError):
+        except (ModuleNotFoundError, FileNotFoundError, NotImplementedError) as exc:
+            # Auto may fall back for missing capabilities, never for a failed
+            # numerical or differential acceptance obligation.
+            if fit_mode != "auto":
                 raise
             fallback_reason = f"reprojection_fallback:{type(exc).__name__}"
         else:
@@ -1650,6 +1664,7 @@ def regress_smplx_from_images(
             consistency_status="WARN"
             if result.consistency_status == "PASS"
             else result.consistency_status,
+            trust_level="coarse" if result.consistency_status != "FAIL" else "invalid",
             consistency_flags=tuple(dict.fromkeys((*result.consistency_flags, fallback_reason))),
         )
     return result
