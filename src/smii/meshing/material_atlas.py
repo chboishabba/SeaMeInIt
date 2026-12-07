@@ -4,11 +4,13 @@ The caller establishes common source face identity. No spatial nearest-point
 identification, arbitrary remesh correspondence, or full atlas coverage.
 """
 from dataclasses import dataclass
+import hashlib
 import numpy as np
 
 
 @dataclass(frozen=True)
 class MaterialChart:
+    carrier_id: str
     source_face: int
     source_corners: tuple[int, int, int]
     xy: np.ndarray
@@ -16,7 +18,8 @@ class MaterialChart:
     def __post_init__(self):
         corners = tuple(self.source_corners)
         xy = np.array(self.xy, dtype=float, copy=True)
-        if (not isinstance(self.source_face, (int, np.integer)) or self.source_face < 0
+        if (not isinstance(self.carrier_id,str) or not self.carrier_id
+                or not isinstance(self.source_face, (int, np.integer)) or self.source_face < 0
                 or len(corners) != 3 or len(set(corners)) != 3
                 or any(not isinstance(i, (int, np.integer)) or i < 0 for i in corners)
                 or xy.shape != (3, 2) or not np.isfinite(xy).all()):
@@ -30,7 +33,7 @@ class MaterialChart:
         object.__setattr__(self, "source_corners", corners)
 
     def transition_to(self, other):
-        if (self.source_face != other.source_face
+        if (self.carrier_id != other.carrier_id or self.source_face != other.source_face
                 or set(self.source_corners) != set(other.source_corners)):
             raise ValueError("no established common face/corner identity")
         target = other.xy[[other.source_corners.index(i) for i in self.source_corners]]
@@ -83,3 +86,39 @@ class AffineOverlap:
     def inverse(self):
         inv = np.linalg.inv(self.jacobian)
         return AffineOverlap(inv, -inv @ self.offset)
+
+
+def material_charts_for_cut(reference_vertices, source_faces, cut_chart, uv_m):
+    """Construct overlap charts from the existing cut-corner geometry.
+
+    Source hash binds the actual reference geometry and ordered incidence;
+    it is not a posed-mesh hash or a claim of cross-remesh identity.
+    Different source carriers need an explicit common-refinement map.
+    """
+    from .material_geometry import triangles, frame
+    ref = np.asarray(reference_vertices,dtype=float)
+    faces = np.asarray(source_faces)
+    if not frame(triangles(ref,faces))[-1].all():
+        raise ValueError("singular source material carrier")
+    h = hashlib.sha256()
+    for array,dtype in ((ref,"<f8"),(faces,"<i8")):
+        a = np.ascontiguousarray(array,dtype=dtype)
+        h.update(np.asarray(a.shape,dtype="<i8").tobytes())
+        h.update(a.tobytes())
+    carrier_id = h.hexdigest()
+    ids = np.asarray(cut_chart.source_face_ids)
+    corners = np.asarray(cut_chart.source_vertex_ids)
+    local = np.asarray(cut_chart.faces)
+    uv = np.asarray(uv_m,dtype=float)
+    if (ids.ndim != 1 or ids.dtype.kind not in "iu" or not len(ids)
+            or len(set(ids.tolist())) != len(ids) or ids.min() < 0 or ids.max() >= len(faces)
+            or corners.ndim != 1 or corners.dtype.kind not in "iu" or not len(corners)
+            or corners.min() < 0 or corners.max() >= len(ref)
+            or local.shape != (len(ids),3) or local.dtype.kind not in "iu"
+            or local.min() < 0 or local.max() >= len(corners)
+            or uv.shape != (len(corners),2) or not np.isfinite(uv).all()):
+        raise ValueError("invalid cut chart source incidence")
+    if not np.array_equal(corners[local],faces[ids]):
+        raise ValueError("cut chart does not reopen ordered source corners")
+    return {int(fid):MaterialChart(carrier_id,int(fid),tuple(corners[row]),uv[row])
+            for fid,row in zip(ids,local)}
