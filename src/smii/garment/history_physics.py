@@ -1,0 +1,167 @@
+"""Original ROM identity -> source-addressed sewn physical history.
+
+A source history is a declared cloth correspondence, not inferred anatomy.
+All accepted ordinals, including zero-weight samples, must be present.
+"""
+from dataclasses import dataclass
+from copy import deepcopy
+from types import MappingProxyType
+import numpy as np
+
+from .separator_design import welded_cut_incidence, solve_coupled_cut
+
+
+@dataclass(frozen=True)
+class BoundHistory:
+    ordinal: int
+    pose_id: str
+    weight: float
+    xyz_m: np.ndarray
+    source: object
+    demand: object
+
+
+def _array(value, shape, *, boolean=False):
+    a=np.array(value,copy=True)
+    if boolean and a.dtype.kind!="b":
+        raise ValueError("expected explicit Boolean constraints")
+    if not boolean:
+        a=a.astype(float)
+    if a.shape!=shape or not np.isfinite(a).all():
+        raise ValueError("invalid source history field")
+    a.setflags(write=False)
+    return a
+
+
+def bind_rom_histories(aggregation, projector, source_histories, required_fields, node_count):
+    """Bind exact original admitted ordinal/pose identities and field residuals.
+
+    source_histories[(ordinal, pose_id)] contains xyz_m, applied_n,
+    free_mask, fixed_k, heat_w, separator, optional lower_bound_m, and
+    demand[field] (uncompressed same-carrier vertex values). The caller
+    owns cloth correspondence, units, physical boundary conditions and
+    provenance. This is not an anatomical registration algorithm.
+    """
+    fields=tuple(required_fields)
+    if not fields or len(set(fields))!=len(fields) or projector.vertex_count!=node_count:
+        raise ValueError("required demand fields and source carrier must agree")
+    n=node_count
+    basis=np.asarray(projector.basis.matrix,dtype=float)
+    if basis.shape!=(n,projector.component_count) or not np.isfinite(basis).all():
+        raise ValueError("invalid original basis")
+    terms={}
+    weights={}
+    for field in fields:
+        rows=aggregation.movement_terms[field]
+        by_key={}
+        for row in rows:
+            key=(row.ordinal,row.pose_id)
+            w=float(row.effective_weight)
+            if (key in by_key or not np.isfinite(w) or w<0
+                    or not np.isclose(w,row.base_weight*row.task_weight,rtol=1e-12,atol=0)):
+                raise ValueError("invalid original ROM term")
+            if key in weights and weights[key]!=w:
+                raise ValueError("different measures for one history")
+            weights[key]=w
+            by_key[key]=row
+        terms[field]=by_key
+    keys=set(weights)
+    rejected={i for i,_,_ in aggregation.rejected_movements}
+    ordinals={i for i,_ in keys}
+    if (len(keys)!=aggregation.sample_count or len(ordinals)!=len(keys)
+            or ordinals & rejected or ordinals|rejected!=set(range(aggregation.total_samples))
+            or set(source_histories)!=keys
+            or any(set(rows)!=keys for rows in terms.values())
+            or not np.isfinite(sum(weights.values())) or sum(weights.values())<=0):
+        raise ValueError("incomplete or inconsistent admitted history coverage")
+    bound=[]
+    for ordinal,pose_id in sorted(keys):
+        key=(ordinal,pose_id)
+        raw=source_histories[key]
+        xyz=_array(raw["xyz_m"],(n,3))
+        source={"applied_n":_array(raw["applied_n"],(n,3)),
+                "free_mask":_array(raw["free_mask"],(n,3),boolean=True),
+                "heat_w":_array(raw["heat_w"],(n,)),
+                "fixed_k":MappingProxyType(dict(raw["fixed_k"])),
+                "separator":tuple(raw["separator"])}
+        if "lower_bound_m" in raw:
+            lower=np.array(raw["lower_bound_m"],dtype=float,copy=True)
+            if lower.shape!=(n,3) or np.isnan(lower).any() or np.isposinf(lower).any():
+                raise ValueError("invalid source contact lower bounds")
+            lower.setflags(write=False)
+            source["lower_bound_m"]=lower
+        demand={}
+        for field in fields:
+            actual=_array(raw["demand"][field],(n,))
+            coeff=_array(terms[field][key].coefficients,(basis.shape[1],))
+            reconstructed=_array(basis@coeff,(n,))
+            error=_array(np.abs(actual-reconstructed),(n,))
+            demand[field]=MappingProxyType({"actual":actual,"reconstructed":reconstructed,
+                                            "absolute_error":error})
+        bound.append(BoundHistory(ordinal,pose_id,weights[key],xyz,
+                     MappingProxyType(source),MappingProxyType(demand)))
+    return tuple(bound)
+
+
+def assembly_source_order(domain, assembly, n):
+    """Refuse ambiguous source loads: require bijection after declared sewing."""
+    lookup={}
+    for chart,mapping in zip(domain.charts,assembly["chart_to_assembly"]):
+        for v,s in zip(mapping,chart.source_vertex_ids):
+            v,s=int(v),int(s)
+            if v in lookup and lookup[v]!=s:
+                raise ValueError("weld joins distinct source identities")
+            lookup[v]=s
+    if (set(lookup)!=set(range(assembly["node_count"]))
+            or len(lookup)!=n or set(lookup.values())!=set(range(n))):
+        raise ValueError("source load transport requires bijective sewn node correspondence")
+    return np.array([lookup[v] for v in range(n)],dtype=int)
+
+
+def history_evaluator(bound, history_gate, conductance_for_design, solver_policy=None):
+    """Evaluate every admitted history before weighting the actual solved energy."""
+    policy=dict(solver_policy or {})
+    if "lower_bound_m" in policy:
+        raise ValueError("contact bounds belong to the individual source history")
+
+    def evaluate(design_id,domain,uv,laws,motions,weights):
+        if (len(motions)!=len(bound) or not np.array_equal(motions,np.stack([b.xyz_m for b in bound]))
+                or not np.allclose(weights,np.array([b.weight for b in bound])/sum(b.weight for b in bound),
+                                   rtol=1e-12,atol=0)):
+            raise ValueError("physical evaluation lost original admitted histories")
+        assembly=welded_cut_incidence(domain,uv)
+        order=assembly_source_order(domain,assembly,len(bound[0].xyz_m))
+        inverse=np.argsort(order)
+        conductivity=conductance_for_design(design_id,domain,tuple(a.copy() for a in uv),laws)
+        reports=[]
+        energy=[]
+        for row in bound:
+            src=row.source
+            fixed={int(inverse[v]):t for v,t in src["fixed_k"].items()}
+            separator=[int(inverse[v]) for v in src["separator"]]
+            lower=src.get("lower_bound_m")
+            try:
+                result=solve_coupled_cut(domain,uv,row.xyz_m[order],laws,conductivity,
+                    src["applied_n"][order],src["free_mask"][order],fixed,
+                    src["heat_w"][order],separator,
+                    lower_bound_m=None if lower is None else lower[order],**policy)
+            except (ValueError,np.linalg.LinAlgError):
+                return None
+            if not result["converged"]:
+                return None
+            # Reopen consumer geometry in original source order, but retain
+            # actual chart and assembly realization for manufacturing.
+            result["source_xyz_m"]=result["xyz_m"][inverse].copy()
+            result["source_temperature_k"]=result["thermal"]["temperature_k"][inverse].copy()
+            result["assembly_to_source"]=order.copy()
+            if not history_gate(row,deepcopy(result)):
+                return None
+            e=float(result["mechanical"]["response"]["energy_j"].sum())
+            if not np.isfinite(e) or e<0:
+                raise ValueError("invalid solved material energy")
+            energy.append(e)
+            reports.append({"ordinal":row.ordinal,"pose_id":row.pose_id,
+                            "weight":row.weight,"result":result})
+        return {"objective_j":float(np.asarray(weights)@energy),
+                "history_energy_j":tuple(energy),"histories":tuple(reports),"promotion":0}
+    return evaluate
