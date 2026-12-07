@@ -191,16 +191,29 @@ def compile_nodal_design(uv, faces, candidates, laws, conductance, *,
                     remember(table,tuple((v,a[v]) for v in sep),cost,tuple(a.items()))
         else:
             children=[tables[p+(j,)] for j in range(9)]
+            # Shared-prefix incidence is fixed by geometry. Index child
+            # tables on precisely that overlap, so incompatible states
+            # never enter the Cartesian product.
+            prefix=set()
+            indexed=[]
+            for j,child in enumerate(children):
+                shared=tuple(sorted(prefix & set(separators[p+(j,)])))
+                index={}
+                for row in child.values():
+                    trace=dict(row[1])
+                    key=tuple(trace[v] for v in shared)
+                    index.setdefault(key,[]).append(row)
+                indexed.append((shared,index))
+                prefix.update(separators[p+(j,)])
             def join(j, a, combo):
                 if j==9:
                     yield a,combo
                     return
-                for row in children[j].values():
+                shared,index=indexed[j]
+                key=tuple(a[v] for v in shared)
+                for row in index.get(key,()):
                     tick()
-                    _,trace,_=row
-                    if any(v in a and a[v]!=index for v,index in trace):
-                        continue
-                    yield from join(j+1,{**a,**dict(trace)},combo+(row,))
+                    yield from join(j+1,{**a,**dict(row[1])},combo+(row,))
             for a,combo in join(0,{},()):
                 # The DP owns the total; the compiler discards only dominated
                 # equivalent separator states after an exact compatibility join.
