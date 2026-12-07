@@ -35,3 +35,7 @@ fields against the fabric model before using it as physical manufacturing eviden
 This complements the cutting/sewing path; it does not replace Gate 7 geometry,
 assembly evidence, wear-fit/ROM validation, controller checks or deployment review.
 No Python adapter or loom format is implemented by this documentation change.
+
+## 2026-12-07 implementation tranche
+
+`src/smii/garment/jacquard_material.py` now retains full crossing masks, SI yarn length and linear mass density, and source-face/barycentric crossing addresses. `bind_weave_rectangle`/`verify_bound_chart` bind a rotated finite weave rectangle to a valid cut chart. This is a uniform patch adapter, not a variable-pitch loom compiler or calibrated support law. See [phase and deliverables](roadmap/whole_garment_weld_20261207.md).
