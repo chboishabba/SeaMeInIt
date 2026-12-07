@@ -182,7 +182,7 @@ class FullSuitPartitioner:
         self, vertices, faces, motions, weights, candidates, forbidden_edges,
         law_for_chart, *, seam_weight_j_per_m, max_relative_seam_mismatch,
         material_id="diagnostic_membrane", chart_geometry=None,
-        response_admissible=None, process_evaluate=None,
+        response_admissible=None, process_evaluate=None, assembled_evaluate=None,
     ):
         """Whole-domain alternative to named region partitioning.
 
@@ -199,7 +199,8 @@ class FullSuitPartitioner:
         tri = np.asarray(faces)
         policy = dict(seam_weight_j_per_m=seam_weight_j_per_m,
                       max_relative_seam_mismatch=max_relative_seam_mismatch,
-                      chart_geometry=chart_geometry,response_admissible=response_admissible)
+                      chart_geometry=chart_geometry,response_admissible=response_admissible,
+                      assembled_evaluate=assembled_evaluate)
 
         def evaluate(domain):
             result = evaluate_domain(domain,motions,weights,law_for_chart,**policy)
@@ -267,7 +268,7 @@ class FullSuitPartitioner:
     def partition_from_design_candidates(
         self, vertices, faces, motions, weights, cuts, forbidden_edges,
         designs, *, seam_weight_j_per_m, max_relative_seam_mismatch,
-        response_admissible, process_evaluate=None,
+        response_admissible, process_evaluate=None, assembled_evaluate=None,
     ):
         """Evaluate a whole-domain finite joint cut/material/rest-metric family.
 
@@ -299,7 +300,8 @@ class FullSuitPartitioner:
                 seam_weight_j_per_m=seam_weight_j_per_m,
                 max_relative_seam_mismatch=max_relative_seam_mismatch,
                 material_id=name,chart_geometry=geometry,
-                response_admissible=response_admissible,process_evaluate=process_evaluate)
+                response_admissible=response_admissible,process_evaluate=process_evaluate,
+                assembled_evaluate=assembled_evaluate)
             comparisons.append((name,report["comparisons"]))
             if pattern is None:
                 continue
@@ -314,7 +316,34 @@ class FullSuitPartitioner:
                         "joint_comparisons":comparisons,
                         "demand_gate_supplied":response_admissible is not None,
                         "process_evaluator_supplied":process_evaluate is not None,
+                        "assembled_evaluator_supplied":assembled_evaluate is not None,
                         "claim":"finite joint design comparison; no contact or manufacturing promotion"}
+
+
+    def partition_from_rom_histories(self, vertices, faces, aggregation, projector,
+            source_histories, required_fields, cuts, forbidden_edges, designs, *,
+            history_gate, seam_weight_j_per_m, max_relative_seam_mismatch,
+            process_evaluate, solver_policy=None):
+        """Use admitted original ROM identities and coupled physics before selection.
+
+        The source history producer supplies explicitly source-addressed cloth
+        initial positions, loads and boundary conditions, plus uncompressed
+        demand values for each required field. No body-to-cloth inference.
+        Both physical demand and process gates are mandatory on this route.
+        """
+        from .history_physics import bind_rom_histories, history_evaluator
+        if not callable(history_gate) or not callable(process_evaluate):
+            raise ValueError("coupled ROM route requires physical and process gates")
+        bound=bind_rom_histories(aggregation,projector,source_histories,
+                                 required_fields,len(vertices))
+        evaluate=history_evaluator(bound,history_gate,solver_policy)
+        return self.partition_from_design_candidates(
+            vertices,faces,[row.xyz_m for row in bound],
+            [row.weight for row in bound],cuts,forbidden_edges,designs,
+            seam_weight_j_per_m=seam_weight_j_per_m,
+            max_relative_seam_mismatch=max_relative_seam_mismatch,
+            response_admissible=None,process_evaluate=process_evaluate,
+            assembled_evaluate=evaluate)
 
 
 def save_full_suit_pattern(
