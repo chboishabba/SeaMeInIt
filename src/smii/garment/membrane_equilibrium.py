@@ -1,7 +1,8 @@
 """Bounded displacement-controlled / dead-load membrane equilibrium.
 
 Consumes the existing joint_metric energy and analytic internal force.
-No contact, bending, friction, buckling, or global minimum claim.
+Optional nodal unilateral Cartesian contact; no general body collision,
+bending, friction, buckling, or global minimum claim.
 """
 import numpy as np
 from .joint_metric import metric_response, assemble_internal_force, equilibrium_residual
@@ -9,7 +10,8 @@ from .joint_metric import metric_response, assemble_internal_force, equilibrium_
 
 def solve_membrane_equilibrium(uv, faces, initial_xyz, law, applied_n, free_mask,
                                *, tolerance_n=1e-8, max_steps=500,
-                               initial_step_m_per_n=1., max_backtracks=40):
+                               initial_step_m_per_n=1., max_backtracks=40,
+                               face_rest_uv=None, lower_bound_m=None):
     """Conservative backtracked descent on the declared finite membrane.
 
     The constraints are fixed Cartesian DOFs and the existing hard material
@@ -27,12 +29,41 @@ def solve_membrane_equilibrium(uv, faces, initial_xyz, law, applied_n, free_mask
             or not np.any(free)):
         raise ValueError("invalid equilibrium solver policy")
 
+    faces = np.asarray(faces)
+    if (x.ndim!=2 or x.shape[1]!=3 or not len(x)
+            or load.shape!=x.shape or free.shape!=x.shape or free.dtype.kind!="b"
+            or not np.isfinite(x).all() or not np.isfinite(load).all()
+            or faces.ndim!=2 or faces.shape[1]!=3 or faces.dtype.kind not in "iu"
+            or not len(faces) or faces.min()<0 or faces.max()>=len(x)):
+        raise ValueError("invalid assembled membrane domain")
+    lower = (np.full_like(x,-np.inf) if lower_bound_m is None
+             else np.array(lower_bound_m,dtype=float,copy=True))
+    if (lower.shape!=x.shape or np.isnan(lower).any() or np.isposinf(lower).any()
+            or np.any(x<lower)):
+        raise ValueError("initial geometry violates unilateral bounds")
+    rest = None if face_rest_uv is None else np.asarray(face_rest_uv,dtype=float)
+    if rest is not None:
+        if rest.shape!=(len(faces),3,2) or not np.isfinite(rest).all():
+            raise ValueError("invalid face rest geometry")
+        expanded=np.arange(3*len(faces)).reshape(-1,3)
+
     def state(y):
-        result = metric_response(uv, faces, y, law)
+        if rest is None:
+            result = metric_response(uv, faces, y, law)
+        else:
+            result = metric_response(rest.reshape(-1,2),expanded,
+                                     y[faces].reshape(-1,3),law)
         if not result["admissible"]:
             return None
         internal = assemble_internal_force(faces, result["internal_corner_force_n"], len(y))
-        balance = equilibrium_residual(internal, load, free)
+        net = internal + load
+        # On an active lower bound, reaction can only push in the positive
+        # Cartesian direction. Fixed DOFs have separate reaction demand.
+        contact = np.where(free & (y==lower),np.maximum(-net,0.),0.)
+        balance = equilibrium_residual(internal, load+contact, free)
+        balance["contact_reaction_n"] = contact
+        balance["active_contact"] = free & (y==lower)
+        balance["max_penetration_m"] = float(np.max(np.maximum(lower-y,0.)))
         potential = float(result["energy_j"].sum() - np.sum(load*y))
         if not np.isfinite(potential):
             raise ValueError("nonfinite total potential")
@@ -48,16 +79,17 @@ def solve_membrane_equilibrium(uv, faces, initial_xyz, law, applied_n, free_mask
             reason = "free_force_tolerance"
             break
         direction = current[1]["free_residual_n"]
-        squared = float(np.sum(direction**2))
         step = initial_step_m_per_n
         accepted = False
         for _ in range(max_backtracks):
-            trial = x + step*direction
+            trial = np.maximum(x + step*direction,lower)
+            # Actual projected displacement is used in the Armijo test.
+            descent=float(np.sum(direction*(trial-x)))
             try:
                 nxt = state(trial)
             except (ValueError, np.linalg.LinAlgError):
                 nxt = None
-            if nxt is not None and nxt[0] <= current[0] - 1e-4*step*squared:
+            if nxt is not None and nxt[0] <= current[0] - 1e-4*descent:
                 x, current = trial, nxt
                 history.append(current[0])
                 accepted = True
@@ -72,3 +104,21 @@ def solve_membrane_equilibrium(uv, faces, initial_xyz, law, applied_n, free_mask
     return {"xyz_m": x, "converged": converged, "reason": reason,
             "balance": current[1], "response": current[2],
             "potential_history_j": tuple(history), "promotion": 0}
+
+
+def solve_welded_membrane_equilibrium(domain, uv_by_chart, initial_xyz, law,
+                                     applied_n, free_mask, **policy):
+    """Consume explicit sewn incidence, not common source labels.
+
+    The assembled node order comes from welded_cut_incidence. This is an
+    ideal no-slip seam model; the returned nodal reaction is not stitch
+    strength, chafe, friction or calibrated body pressure.
+    """
+    from .separator_design import welded_cut_incidence
+    assembly=welded_cut_incidence(domain,uv_by_chart)
+    if len(initial_xyz)!=assembly["node_count"]:
+        raise ValueError("initial geometry does not cover welded assembly")
+    result=solve_membrane_equilibrium(None,assembly["faces"],initial_xyz,law,
+        applied_n,free_mask,face_rest_uv=assembly["face_rest_uv"],**policy)
+    return {**result,"assembly":assembly,
+            "chart_xyz_m":tuple(result["xyz_m"][m] for m in assembly["chart_to_assembly"])}
