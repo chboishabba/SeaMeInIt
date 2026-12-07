@@ -1,5 +1,8 @@
 # SeaMeInIt Roadmap Index
 
+**Controlling product specification:** [Three-result product contract](three_result_product_contract.md). It reconciles the original design archives with the three independent results. The phase ledger below is implementation/evidence status, not a replacement for the product contract.
+
+
 Status reconciled: 2026-12-06 (implementation inventory; not a new physical validation run)
 
 This is the canonical roadmap entrypoint. Older roadmap notes remain useful as
