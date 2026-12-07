@@ -195,7 +195,8 @@ def equilibrium_residual(internal_n, applied_n, free_mask):
 
 def evaluate_domain(domain: CutDomain, motions, weights, law_for_chart,
                     *, seam_weight_j_per_m, max_relative_seam_mismatch,
-                    chart_geometry=None, response_admissible=None):
+                    chart_geometry=None, response_admissible=None,
+                    assembled_evaluate=None):
     """Solve every chart, evaluate the same admitted motions, compare seam sides.
 
     Returns None on geometric/material refusal. All admitted motions (even
@@ -217,6 +218,7 @@ def evaluate_domain(domain: CutDomain, motions, weights, law_for_chart,
     local_energy = []
     local_response = []
     local_laws = []
+    face_laws = {}
     reflections = []
     for chart_id, chart in enumerate(domain.charts):
         if not chart.is_disk or max(chart.source_vertex_ids) >= motion.shape[1]:
@@ -241,9 +243,14 @@ def evaluate_domain(domain: CutDomain, motions, weights, law_for_chart,
             law = tuple(law)
             if len(law) != len(chart.faces):
                 raise ValueError("material field must match ordered chart faces")
+        for fid, item in zip(chart.source_face_ids,
+                             (law,)*len(chart.faces) if isinstance(law,MembraneLaw) else law):
+            if fid in face_laws or not isinstance(item,MembraneLaw):
+                raise ValueError("invalid or duplicate source face law")
+            face_laws[int(fid)] = item
         terms = []
         responses = []
-        for i, pose in enumerate(motion):
+        for i, pose in enumerate(motion) if assembled_evaluate is None else ():
             try:
                 result = metric_response(uv,chart.faces,pose[chart.source_vertex_ids],law)
             except (ValueError,np.linalg.LinAlgError):
@@ -255,7 +262,8 @@ def evaluate_domain(domain: CutDomain, motions, weights, law_for_chart,
             terms.append(w[i]*result["energy_j"])
             responses.append(result)
         charts_uv.append(uv)
-        local_energy.append(np.stack(terms))
+        if assembled_evaluate is None:
+            local_energy.append(np.stack(terms))
         local_response.append(tuple(responses))
         local_laws.append((asdict(law),) if isinstance(law,MembraneLaw)
                           else tuple(asdict(item) for item in law))
@@ -272,7 +280,22 @@ def evaluate_domain(domain: CutDomain, motions, weights, law_for_chart,
             return None
         seam_length += sum(lengths)/2
         mismatches[e] = mismatch
-    score = float(sum(a.sum() for a in local_energy) + seam_weight_j_per_m*seam_length)
+    physical = None
+    if assembled_evaluate is not None:
+        if response_admissible is not None:
+            raise ValueError("use assembled history gate, not prescribed-pose gate")
+        if set(face_laws)!=set(range(len(face_laws))):
+            raise ValueError("incomplete source face law coverage")
+        physical = assembled_evaluate(domain,tuple(charts_uv),
+            tuple(face_laws[i] for i in range(len(face_laws))),motion,w)
+        if physical is None:
+            return None
+        mechanical = float(physical["objective_j"])
+        if not np.isfinite(mechanical) or mechanical < 0:
+            raise ValueError("invalid assembled history objective")
+    else:
+        mechanical = sum(a.sum() for a in local_energy)
+    score = float(mechanical + seam_weight_j_per_m*seam_length)
     if not np.isfinite(score):
         return None
     return {"score_j":score,"uv_m":tuple(charts_uv),
@@ -281,4 +304,7 @@ def evaluate_domain(domain: CutDomain, motions, weights, law_for_chart,
             "chart_material_laws":tuple(local_laws),
             "chart_reflections":tuple(reflections),"seam_mismatch":mismatches,
             "seam_length_m":seam_length,
+            "assembled_physics":physical,
+            "mechanical_objective_j":mechanical,
+            "seam_objective_j":seam_weight_j_per_m*seam_length,
             "claim":"evaluated membrane reference; no contact or manufacturing promotion"}
