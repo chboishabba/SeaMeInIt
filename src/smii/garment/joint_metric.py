@@ -81,6 +81,16 @@ def metric_response(uv, local_faces, posed_vertices, law: MembraneLaw):
     UV coordinates are physical unstressed material metres. Posed geometry
     is a material correspondence, not a spatial nearest-neighbour mapping.
     """
+    if not isinstance(law, MembraneLaw):
+        laws = tuple(law)
+        if len(laws) != len(local_faces) or not all(isinstance(x, MembraneLaw) for x in laws):
+            raise ValueError("expected a material law at every face")
+        parts = [metric_response(uv,local_faces[i:i+1],posed_vertices,x)
+                 for i,x in enumerate(laws)]
+        return {"stretch":np.concatenate([p["stretch"] for p in parts]),
+                "cosine":np.concatenate([p["cosine"] for p in parts]),
+                "energy_j":np.concatenate([p["energy_j"] for p in parts]),
+                "admissible":all(p["admissible"] for p in parts)}
     u = np.asarray(uv,dtype=float)[local_faces]
     p = np.asarray(posed_vertices,dtype=float)[local_faces]
     du = np.stack((u[:,1]-u[:,0],u[:,2]-u[:,0]),axis=-1)
@@ -150,7 +160,9 @@ def evaluate_domain(domain: CutDomain, motions, weights, law_for_chart,
             return None
         law = law_for_chart(chart_id,chart,uv)
         if not isinstance(law,MembraneLaw):
-            raise ValueError("expected a declared membrane law")
+            law = tuple(law)
+            if len(law) != len(chart.faces):
+                raise ValueError("material field must match ordered chart faces")
         terms = []
         for i, pose in enumerate(motion):
             try:
