@@ -351,3 +351,7 @@ causality.
 This clarification changes the acceptance target, not the user's original
 product. It does not itself change or execute the solvers or close the
 outstanding body, real ROM, physical fabric and manufacturing gates.
+
+## 2026-12-07 whole-garment weld
+
+See [whole-garment phase, executable controls and remaining exact obligations](whole_garment_weld_20261207.md). The three-result product contract remains controlling. The new bounded cut route and per-face textile/material evaluator are diagnostic, not production promotion. Preserve main's rejected-body evidence.
