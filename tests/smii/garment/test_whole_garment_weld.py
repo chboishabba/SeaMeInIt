@@ -108,3 +108,50 @@ def test_equal_crossing_count_density_different_order():
     assert a.evaluate(lambda patch,*_: patch.schedule,None,None)!=b.schedule
     with pytest.raises(ValueError,match="outside selected chart"):
         a.check_chart([1])
+
+
+def test_positive_triangle_orientation_alone_is_not_embedding():
+    angle=np.arange(5)*2*np.pi/5
+    outer=np.column_stack((np.cos(angle),np.sin(angle),np.zeros(5)))
+    v=np.vstack((np.zeros((1,3)),outer))
+    faces=np.array([(0,i+1,(i+1)%5+1) for i in range(5)])
+    chart=materialize_cut_domain(v,faces,()).charts[0]
+    # Reorder the outer positions into a twice-winding star, all local
+    # triangle determinants still positive.
+    source_uv=np.vstack((np.zeros((1,2)),outer[[0,2,4,1,3],:2]))
+    uv=source_uv[chart.source_vertex_ids]
+    coords=uv[chart.faces]
+    a,b=coords[:,1]-coords[:,0],coords[:,2]-coords[:,0]
+    assert np.all(a[:,0]*b[:,1]-a[:,1]*b[:,0]>0)
+    assert not planar_embedding(chart,uv)
+
+
+def test_weave_grid_binds_actual_cut_chart():
+    from smii.garment.jacquard_material import bind_weave_rectangle, verify_bound_chart
+    v=np.array([[0.,0.,0.],[1.,0.,0.],[1.,1.,0.],[0.,1.,0.]])
+    f=np.array([[0,1,2],[0,2,3]])
+    chart=materialize_cut_domain(v,f,()).charts[0]
+    uv=chart.vertices[:,:2]
+    patch=bind_weave_rectangle(chart,uv,np.array([[True,False],[False,True]]),
+        origin_m=(.25,.25),width_m=.5,length_m=.5,grain_angle_rad=0.,
+        warp_lengths_m=np.ones(2)*.5,weft_lengths_m=np.ones(2)*.5,
+        warp_linear_density_kg_m=np.ones(2)*.001,
+        weft_linear_density_kg_m=np.ones(2)*.001)
+    assert verify_bound_chart(patch,chart,uv)
+    assert patch.density_kg_m2==pytest.approx(.008)
+    with pytest.raises(ValueError,match="not bound"):
+        verify_bound_chart(patch,chart,uv+1.)
+
+
+def test_existing_pattern_model_accepts_derived_cut_candidate():
+    from smii.garment.full_suit_partition import FullSuitPartitioner
+    from smii.garment.pattern_model import FullSuitPattern
+    v=np.array([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]])
+    f=np.array([[0,1,2]])
+    pattern, result=FullSuitPartitioner().partition_from_cut_candidates(
+        v,f,[v],[1.],[()],[],lambda *_: law(),
+        seam_weight_j_per_m=1.,max_relative_seam_mismatch=.01)
+    assert pattern is not None and result["promotion"]==0
+    assert len(pattern.charts)==1 and not pattern.seams
+    restored=FullSuitPattern.from_dict(pattern.to_dict())
+    np.testing.assert_array_equal(restored.charts[0].source_face_ids,[0])
