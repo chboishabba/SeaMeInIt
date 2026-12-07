@@ -1,0 +1,229 @@
+"""Mesh-incidence separator compilation for the existing nonary min-plus solver.
+
+JMD / DASHI. Finite nodal state families, not continuous contact or shell
+equilibrium. Face ownership is by reference centroid; a face crossing a
+cell boundary remains a whole factor. Node identity, not proximity, glues
+the states. All declared options must fit the explicit enumeration budget.
+"""
+from fractions import Fraction
+from itertools import product
+import json
+import numpy as np
+
+from ..unwrap.triadic_field import InterfaceOption, solve_interface_tree
+from .joint_metric import metric_response
+
+
+def thermal_face_matrix(xyz, sheet_conductance_w_per_k):
+    """Linear triangle surface conduction, sheet conductance already includes thickness."""
+    x = np.asarray(xyz,dtype=float)
+    k = float(sheet_conductance_w_per_k)
+    if x.shape != (3,3) or not np.isfinite(x).all() or not np.isfinite(k) or k <= 0:
+        raise ValueError("invalid thermal triangle or sheet conductance")
+    edges = (x[1:]-x[0]).T
+    gram = edges.T@edges
+    det = np.linalg.det(gram)
+    if not np.isfinite(det) or det <= 0:
+        raise ValueError("singular thermal triangle")
+    grad = np.array([[-1.,-1.],[1.,0.],[0.,1.]])
+    matrix = k*np.sqrt(det)/2 * (grad@np.linalg.solve(gram,grad.T))
+    if not np.isfinite(matrix).all():
+        raise ValueError("nonfinite conduction matrix")
+    return matrix
+
+
+def solve_thermal_separator(xyz, faces, conductance, fixed_k, heat_w, separator):
+    """Static Dirichlet conduction with actual interior elimination/reopening.
+
+    fixed_k maps node to prescribed absolute temperature. heat_w is nodal
+    applied heating; remaining residual at fixed nodes is a reaction demand.
+    Separator contains retained free nodes, other free nodes are eliminated.
+    Dense small reference; rejects unanchored singular systems.
+    """
+    xyz,faces = np.asarray(xyz,dtype=float),np.asarray(faces)
+    k,heat = np.asarray(conductance,dtype=float),np.asarray(heat_w,dtype=float)
+    n = len(xyz)
+    if (xyz.shape != (n,3) or not np.isfinite(xyz).all()
+            or faces.ndim!=2 or faces.shape[1]!=3 or faces.dtype.kind not in "iu"
+            or not len(faces) or faces.min()<0 or faces.max()>=n
+            or k.shape!=(len(faces),) or heat.shape!=(n,) or not np.isfinite(heat).all()
+            or not fixed_k or any(type(i) is not int or not 0<=i<n for i in fixed_k)
+            or any(not np.isfinite(t) or t<=0 for t in fixed_k.values())):
+        raise ValueError("invalid thermal domain")
+    K=np.zeros((n,n))
+    for face,ki in zip(faces,k):
+        K[np.ix_(face,face)] += thermal_face_matrix(xyz[face],ki)
+    fixed=sorted(fixed_k)
+    free=sorted(set(range(n))-set(fixed))
+    b=sorted(set(separator))
+    if not b or not set(b).issubset(free):
+        raise ValueError("separator must retain actual free nodes")
+    i=sorted(set(free)-set(b))
+    rhs=heat-K[:,fixed]@np.array([fixed_k[j] for j in fixed])
+    A=K[np.ix_(i,i)]
+    B=K[np.ix_(i,b)]
+    D=K[np.ix_(b,b)]
+    if i:
+        np.linalg.cholesky(A)
+        X=np.linalg.solve(A,B)
+        y=np.linalg.solve(A,rhs[i])
+        S=D-B.T@X
+        r=rhs[b]-B.T@y
+    else:
+        S,r=D,rhs[b]
+    np.linalg.cholesky(S)
+    t=np.zeros(n)
+    t[fixed]=[fixed_k[j] for j in fixed]
+    t[b]=np.linalg.solve(S,r)
+    if i:
+        t[i]=y-X@t[b]
+    if not np.isfinite(t).all() or np.any(t<=0):
+        raise ValueError("nonphysical absolute temperature")
+    residual=K@t-heat
+    return {"temperature_k":t,"free_residual_w":residual[free],
+            "fixed_reaction_w":residual[fixed],"schur":S,
+            "interior":tuple(i),"separator":tuple(b),"promotion":0}
+
+
+def compile_nodal_design(uv, faces, candidates, laws, conductance, *,
+                         depth=1, thermal_scale_j_per_wk, max_trials=100000):
+    """Compile actual mesh factors to nonary separator states and solve.
+
+    candidates[v] lists finite (x,y,z,T) choices for a persistent cloth
+    node, including any imposed displacement/temperature limits. Every
+    face owns its mechanical energy plus a scaled thermal Dirichlet
+    functional (not physical stored energy). A law may be callable on
+    the face temperatures. No load, slip, contact or seam equality is
+    invented; distinct cloth nodes remain distinct. The minimum is over
+    the declared discrete family and numerical face costs only.
+    """
+    uv,faces=np.asarray(uv,dtype=float),np.asarray(faces)
+    n=len(uv)
+    if (uv.shape!=(n,2) or not np.isfinite(uv).all()
+            or faces.ndim!=2 or faces.shape[1]!=3 or faces.dtype.kind not in "iu"
+            or not len(faces) or faces.min()<0 or faces.max()>=n
+            or set(faces.ravel())!=set(range(n))
+            or type(depth) is not int or not 0<=depth<=5
+            or type(max_trials) is not int or max_trials<1
+            or not np.isfinite(thermal_scale_j_per_wk) or thermal_scale_j_per_wk<0
+            or len(candidates)!=n or len(laws)!=len(faces) or len(conductance)!=len(faces)):
+        raise ValueError("invalid finite design domain")
+    choices=tuple(np.array(c,dtype=float,copy=True) for c in candidates)
+    if any(c.ndim!=2 or c.shape[1]!=4 or not len(c) or not np.isfinite(c).all()
+           or np.any(c[:,3]<=0) for c in choices):
+        raise ValueError("invalid nodal candidate family")
+    if any(not np.isfinite(k) or k<=0 for k in conductance):
+        raise ValueError("invalid sheet conductance")
+    span=np.ptp(uv,axis=0)
+    if np.any(span<=0):
+        raise ValueError("degenerate reference extent")
+    q=(uv[faces].mean(axis=1)-uv.min(axis=0))/span
+    grid=np.clip(np.floor(q*3**depth).astype(int),0,3**depth-1)
+    groups={():list(range(len(faces)))}
+    for d in range(1,depth+1):
+        for parent in [p for p in groups if len(p)==d-1 and groups[p]]:
+            for j in range(9):
+                groups[parent+(j,)]=[]
+            div=3**(depth-d)
+            for fid in groups[parent]:
+                x,y=(grid[fid]//div)%3
+                groups[parent+(int(3*y+x),)].append(fid)
+    all_faces=set(range(len(faces)))
+    def nodes(ids):
+        return set(faces[list(ids)].ravel()) if ids else set()
+    separators={p:tuple(sorted(nodes(ids)&nodes(all_faces-set(ids))))
+                for p,ids in groups.items()}
+    tables={}
+    options={}
+    trials=0
+
+    def tick():
+        nonlocal trials
+        trials+=1
+        if trials>max_trials:
+            raise ValueError("separator enumeration budget exceeded")
+
+    def code(items):
+        return json.dumps(items,separators=(",",":"))
+
+    def remember(table, assignment, cost, payload, children=()):
+        state=code(assignment)
+        option=InterfaceOption(state,cost,payload,children)
+        old=table.get(state)
+        if old is None or cost<old[0]:
+            table[state]=(cost,assignment,option)
+
+    for p in sorted(groups,key=lambda a:(-len(a),a)):
+        ids=groups[p]
+        sep=separators[p]
+        table={}
+        if len(p)==depth or not ids:
+            local=sorted(nodes(ids))
+            for indices in product(*(range(len(choices[v])) for v in local)):
+                tick()
+                a=dict(zip(local,indices))
+                cost=Fraction(0)
+                feasible=True
+                for fid in ids:
+                    face=faces[fid]
+                    z=np.array([choices[v][a[v]] for v in face])
+                    law=laws[fid](z[:,3]) if callable(laws[fid]) else laws[fid]
+                    try:
+                        m=metric_response(uv[face],np.array([[0,1,2]]),z[:,:3],law)
+                        H=thermal_face_matrix(z[:,:3],conductance[fid])
+                    except (ValueError,np.linalg.LinAlgError):
+                        feasible=False
+                        break
+                    if not m["admissible"]:
+                        feasible=False
+                        break
+                    t=z[:,3]-z[0,3]
+                    thermal=max(0.,float(.5*t@H@t))
+                    c=float(m["energy_j"][0])+thermal_scale_j_per_wk*thermal
+                    if not np.isfinite(c) or c<0:
+                        raise ValueError("invalid coupled face objective")
+                    cost+=Fraction.from_float(c)
+                if feasible:
+                    remember(table,tuple((v,a[v]) for v in sep),cost,tuple(a.items()))
+        else:
+            children=[tables[p+(j,)] for j in range(9)]
+            for combo in product(*(tuple(t.values()) for t in children)):
+                tick()
+                a={}
+                compatible=True
+                for _,trace,_ in combo:
+                    for v,index in trace:
+                        if v in a and a[v]!=index:
+                            compatible=False
+                            break
+                        a[v]=index
+                    if not compatible:
+                        break
+                if compatible:
+                    # The DP owns the total; compiler uses it only to prune
+                    # equivalent boundary states, never to mix incompatible ones.
+                    total=sum((v[0] for v in combo),Fraction(0))
+                    state=tuple((v,a[v]) for v in sep)
+                    key=code(state)
+                    if key not in table or total<table[key][0]:
+                        option=InterfaceOption(key,Fraction(0),(),tuple(v[2].state for v in combo))
+                        table[key]=(total,state,option)
+        tables[p]=table
+        options[p]=tuple(v[2] for v in table.values())
+    plan=solve_interface_tree(options,root_state=code(()))
+    if plan is None:
+        return None
+    selected={}
+    def reopen(p):
+        for v,index in p.option.payload:
+            if v in selected and selected[v]!=index:
+                raise ValueError("incompatible selected nodal state")
+            selected[v]=index
+        for child in p.children:
+            reopen(child)
+    reopen(plan)
+    if set(selected)!=set(range(n)):
+        raise ValueError("incomplete selected material coverage")
+    return {"state":np.array([choices[v][selected[v]] for v in range(n)]),
+            "objective":plan.total,"plan":plan,"separators":separators,
+            "face_groups":groups,"trials":trials,"promotion":0}
