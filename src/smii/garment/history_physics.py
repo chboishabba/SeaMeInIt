@@ -106,6 +106,13 @@ def bind_rom_histories(aggregation, projector, source_histories, required_fields
                 "heat_w":_array(raw["heat_w"],(n,)),
                 "fixed_k":MappingProxyType(dict(raw["fixed_k"])),
                 "separator":tuple(raw["separator"])}
+        for field,rank in (("reference_traction_n_per_m2",3),("reference_heat_w_per_m2",2)):
+            if field in raw:
+                a=np.array(raw[field],dtype=float,copy=True)
+                if a.ndim!=rank or a.shape[1:]!=((3,3) if rank==3 else (3,)) or not np.isfinite(a).all():
+                    raise ValueError("invalid source face load field")
+                a.setflags(write=False)
+                source[field]=a
         if "lagged_friction" in raw:
             from .shell_energy import LaggedFriction
             lag=LaggedFriction.bind(**dict(raw["lagged_friction"]))
@@ -223,6 +230,21 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
                       trajectory_segments=(),sweep_policy=None,split_load_policy=None):
     """Evaluate every admitted history before weighting the actual solved energy."""
     policy=dict(solver_policy or {})
+    thermal_history=policy.pop("thermal_history",None)
+    if "thermal_step" in policy or set(policy.get("thermal_solver_policy") or {}) & {"capacity_j_per_k","previous_temperature_k","dt_s","consistent_seam"}:
+        raise ValueError("thermal history state belongs to the original movement roster")
+    thermal_steps=None
+    if thermal_history is not None:
+        th=dict(thermal_history)
+        capacity=np.array(th.pop("capacity_j_per_k"),dtype=float,copy=True)
+        initial=np.array(th.pop("initial_temperature_k"),dtype=float,copy=True)
+        thermal_steps=tuple((tuple(key),float(dt)) for key,dt in th.pop("steps_s"))
+        n=len(bound[0].xyz_m)
+        if (th or capacity.shape!=(n,) or initial.shape!=(n,) or not np.isfinite(capacity).all()
+                or not np.isfinite(initial).all() or np.any(capacity<=0) or np.any(initial<=0)
+                or [k for k,_ in thermal_steps]!=[(r.ordinal,r.pose_id) for r in bound]
+                or any(not np.isfinite(dt) or dt<=0 for _,dt in thermal_steps)):
+            raise ValueError("explicit positive thermal time steps must cover actual history in order")
     seam_line=policy.get("seam_line_law")
     compliant=seam_line is not None or policy.get("stitch_stiffness_n_per_m") is not None
     if seam_line is None and compliant!=(policy.get("seam_conductance_w_per_k") is not None):
@@ -270,9 +292,15 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
                 or np.any(conductivity<=0)):
             raise ValueError("invalid design-specific sheet conductance")
         reports=[]
+        if thermal_steps is not None:
+            previous_temperature=initial[order].copy()
+            assembly_capacity=transfer.distribute(capacity)
+        reference=np.empty((assembly["node_count"],3))
+        for chart,m in zip(domain.charts,assembly["chart_to_assembly"]):
+            reference[m]=chart.vertices
         energy=[]
         dissipated=[]
-        for row in bound:
+        for step_index,row in enumerate(bound):
             src=row.source
             fixed={i:src["fixed_k"][int(v)] for i,v in enumerate(order) if int(v) in src["fixed_k"]}
             separator=[i for i,v in enumerate(order) if int(v) in src["separator"]]
@@ -284,10 +312,19 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
             # Candidate material rest is independent of posed body geometry.
             # For curved rest use a separately supplied source rest producer;
             # a preferred angle is explicit in this finite route.
+            from .consistent_physics import integrate_face_field
+            applied=transfer.distribute(src["applied_n"])
+            heat=transfer.distribute(src["heat_w"])
+            if "reference_traction_n_per_m2" in src:
+                applied+=integrate_face_field(reference,assembly["faces"],src["reference_traction_n_per_m2"],len(reference))
+            if "reference_heat_w_per_m2" in src:
+                heat+=integrate_face_field(reference,assembly["faces"],src["reference_heat_w_per_m2"],len(reference))
+            step=None if thermal_steps is None else {"capacity_j_per_k":assembly_capacity,
+                "previous_temperature_k":previous_temperature,"dt_s":thermal_steps[step_index][1]}
             try:
                 result=solve_coupled_cut(domain,uv,row.xyz_m[order],laws,conductivity,
-                    transfer.distribute(src["applied_n"]),src["free_mask"][order],fixed,
-                    transfer.distribute(src["heat_w"]),separator,
+                    applied,src["free_mask"][order],fixed,heat,separator,
+                    thermal_step=step,
                     lower_bound_m=None if lower is None else lower[order],
                     body_surface=src.get("body_surface"),lagged_friction=friction,**policy)
             except (ValueError,np.linalg.LinAlgError):
@@ -298,6 +335,10 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
                 return None
             # Reopen consumer geometry in original source order, but retain
             # actual chart and assembly realization for manufacturing.
+            if thermal_steps is not None:
+                previous_temperature=result["thermal"]["temperature_k"].copy()
+            result["assembled_applied_n"]=applied.copy()
+            result["assembled_heat_w"]=heat.copy()
             result["source_xyz_m"]=transfer.readback(result["xyz_m"])
             result["source_temperature_k"]=transfer.readback(result["thermal"]["temperature_k"])
             result["source_readback_semantics"]="reference-area weighted, not an inverse" if compliant else "bijective"
