@@ -1,9 +1,9 @@
 """Rate-independent elastic/Coulomb return map on declared body faces.
 
-A fixed face identity supplies a co-moving orthonormal material frame.
-The normal load is prescribed for each increment and independently checked
-against the final local cage reaction. No face switching, impact, heat
-conversion, or continuous-time contact onset is inferred.
+A declared face identity supplies a co-moving orthonormal material frame.
+An adjacent declared switch reopens the previous plastic anchor by unfolding.
+Normal load is checked against the final local cage reaction. No automatic
+face acquisition, impact, heat conversion or continuous contact onset.
 """
 from dataclasses import dataclass
 import numpy as np
