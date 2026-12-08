@@ -334,7 +334,8 @@ class FullSuitPartitioner:
     def partition_from_rom_histories(self, vertices, faces, aggregation, projector,
             source_histories, required_fields, cuts, forbidden_edges, designs, *,
             history_gate, seam_weight_j_per_m, max_relative_seam_mismatch,
-            process_evaluate, conductance_for_design, solver_policy=None, cut_generation=None, manufacturing_policy=None):
+            process_evaluate, conductance_for_design, solver_policy=None, cut_generation=None, manufacturing_policy=None,
+            trajectory_segments=(),sweep_policy=None):
         """Use admitted original ROM identities and coupled physics before selection.
 
         The source history producer supplies explicitly source-addressed cloth
@@ -393,7 +394,8 @@ class FullSuitPartitioner:
                     raise ValueError("invalid physical process objective")
                 return {**physical_process,"objective_cost_j":base+rate*layout["fabric_area_m2"],
                     "strict_cut_realization":layout}
-        evaluate=history_evaluator(bound,history_gate,conductance_for_design,solver_policy)
+        evaluate=history_evaluator(bound,history_gate,conductance_for_design,solver_policy,
+            trajectory_segments=trajectory_segments,sweep_policy=sweep_policy)
         pattern,report=self.partition_from_design_candidates(
             vertices,faces,[row.xyz_m for row in bound],
             [row.weight for row in bound],cuts,forbidden_edges,designs,
@@ -424,7 +426,8 @@ class FullSuitPartitioner:
             cloth_faces,correspondence,aggregation,projector,body_histories,
             required_fields,boundary_conditions,reference_tolerance_m=reference_tolerance_m,
             common_refinement=common_refinement,
-            retain_body_surface=(policy.get("solver_policy") or {}).get("surface_policy") is not None)
+            retain_body_surface=((policy.get("solver_policy") or {}).get("surface_policy") is not None
+                                 or policy.get("sweep_policy") is not None))
         pattern,report=self.partition_from_rom_histories(cloth_vertices,cloth_faces,
             source["aggregation"],source["projector"],source["source_histories"],
             required_fields,cuts,forbidden_edges,designs,**policy)
