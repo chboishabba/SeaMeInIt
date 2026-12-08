@@ -55,3 +55,29 @@ def test_original_body_history_on_different_cloth_carrier_with_overlay_error():
     with pytest.raises(ValueError,match="provenance"):
         produce_cloth_histories(b,f,c,tf,mapping,a,p,rows,("risk",),
             missing_provenance,reference_tolerance_m=1e-12,common_refinement=overlay)
+
+
+def test_native_archive_reopens_original_ordinals_after_pda(tmp_path):
+    from smii.rom.native_history import write_native_history,aggregate_native_history
+    from smii.rom.gates import RomGate,CouplingRule
+    b=np.array([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]])
+    f=np.array([[0,1,2]])
+    rows=[{"pose_id":"same","weight":w,"vertices":b+[0.,0.,.1*i],
+           "field":np.full(3,i,dtype=float),"metadata":{"source_ordinal":i}}
+          for i,w in [(0,1.),(2,1.),(3,0.)]]
+    native=[{"ordinal":1,"pose_id":"native_rejected","reason":"sampler_legality_filter","score":1.}]
+    path=write_native_history(tmp_path/"native.npz",b,f,rows,native,
+                             total_samples=4,provenance={"fixture":"native"})
+    p=KernelProjector(KernelBasis.from_arrays(np.eye(3),vertices=b))
+    out=aggregate_native_history(path,p,required_fields=("risk",),
+        demand_provider=lambda key,pose,proxy:{"risk":proxy},
+        observations_provider=lambda key,pose:{"block":key[0]==2},
+        gate=RomGate([CouplingRule("block","synthetic PDA block",threshold=.5)]))
+    a=out["aggregation"]
+    assert a.total_samples==4 and a.sample_count==2
+    assert [r.ordinal for r in a.movement_terms["risk"]]==[0,3]
+    assert [r[0] for r in a.rejected_movements]==[1,2]
+    assert a.rejection_report.rejected_samples==2
+    assert set(out["body_histories"])=={(0,"same"),(3,"same")}
+    np.testing.assert_array_equal(out["body_histories"][3,"same"]["xyz_m"],rows[2]["vertices"])
+    assert a.movement_terms["risk"][1].effective_weight==0.
