@@ -124,6 +124,25 @@ class SurfaceCage:
             "max_surface_violation_m":float(max(0.,-np.min(g))) if len(g) else 0.}
 
 
+def check_initial_exterior(x,b,body_faces):
+    """Original closed-oriented winding admission, not injectivity."""
+    from .cut_domain import incidence, _oriented_manifold
+    bf=np.asarray(body_faces)
+    if not _oriented_manifold(bf) or any(len(v)!=2 for v in incidence(bf).values()):
+        raise ValueError("closed oriented body surface required")
+    # Winding checks initial exterior for the declared closed model.
+    # This is not a proof of source surface injectivity.
+    for point in x:
+        r=b-point
+        l=np.linalg.norm(r,axis=2)
+        u,v,w=r[:,0],r[:,1],r[:,2]
+        det=np.einsum("ni,ni->n",u,np.cross(v,w))
+        den=np.prod(l,axis=1)+(u*v).sum(axis=1)*l[:,2]+(v*w).sum(axis=1)*l[:,0]+(w*u).sum(axis=1)*l[:,1]
+        winding=float(np.arctan2(det,den).sum()/(2*np.pi))
+        if not np.isfinite(winding) or abs(winding)>1e-7:
+            raise ValueError("initial cloth is not witnessed outside body")
+
+
 def compile_surface_cage(cloth_xyz,cloth_faces,body_xyz,body_faces,*,
                          clearance_m, numerical_slack_m=1e-10,max_pairs=4096,
                          self_contact=True,max_matrix_entries=10_000_000,
@@ -150,21 +169,7 @@ def compile_surface_cage(cloth_xyz,cloth_faces,body_xyz,body_faces,*,
             or 9*count*x.size>max_matrix_entries):
         raise ValueError("surface contact matrix budget exceeded")
     if require_outside_closed:
-        from .cut_domain import incidence, _oriented_manifold
-        bf=np.asarray(body_faces)
-        if not _oriented_manifold(bf) or any(len(v)!=2 for v in incidence(bf).values()):
-            raise ValueError("closed oriented body surface required")
-        # Winding checks initial exterior for the declared closed model.
-        # This is not a proof of source surface injectivity.
-        for point in x:
-            r=b-point
-            l=np.linalg.norm(r,axis=2)
-            u,v,w=r[:,0],r[:,1],r[:,2]
-            det=np.einsum("ni,ni->n",u,np.cross(v,w))
-            den=np.prod(l,axis=1)+(u*v).sum(axis=1)*l[:,2]+(v*w).sum(axis=1)*l[:,0]+(w*u).sum(axis=1)*l[:,1]
-            winding=float(np.arctan2(det,den).sum()/(2*np.pi))
-            if not np.isfinite(winding) or abs(winding)>1e-7:
-                raise ValueError("initial cloth is not witnessed outside body")
+        check_initial_exterior(x,b,body_faces)
     rows=[]
     offsets=[]
     provenance=[]
@@ -239,7 +244,8 @@ def swept_pair_clearance(a0,a1,b0,b1,*,clearance_m,max_depth=12):
 
 
 def swept_mesh_clearance(cloth_start,cloth_end,cloth_faces,body_start,body_end,body_faces,
-                         *,clearance_m,max_pairs=100000,max_depth=12,self_contact=True):
+                         *,clearance_m,max_pairs=100000,max_depth=12,self_contact=True,
+                         seam_node_pairs=None):
     """Whole-domain swept sphere broad phase followed by retained-axis checks.
 
     The convex hull of six endpoint corners encloses every point of a
@@ -256,6 +262,8 @@ def swept_mesh_clearance(cloth_start,cloth_end,cloth_faces,body_start,body_end,b
     if np.shape(cloth_start)!=np.shape(cloth_end) or np.shape(body_start)!=np.shape(body_end):
         raise ValueError("swept carrier identity changed")
     cf=np.asarray(cloth_faces)
+    from .trust_contact import seam_quotient
+    adjacency=seam_quotient(len(cloth_start),cf,seam_node_pairs)
     a0,a1=triangles(cloth_start,cf),triangles(cloth_end,cf)
     b0,b1=triangles(body_start,body_faces),triangles(body_end,body_faces)
     def envelope(t0,t1):
@@ -277,7 +285,7 @@ def swept_mesh_clearance(cloth_start,cloth_end,cloth_faces,body_start,body_end,b
             radius=r[i]+max_radius+clearance_m
             radius+=1e-12*max(1.,radius,float(np.linalg.norm(x)),max_extent)
             for j in sorted(tree.query_ball_point(x,np.nextafter(radius,np.inf))):
-                if kind=="self" and (j>=i or set(cf[i])&set(cf[j])):
+                if kind=="self" and (j>=i or set(adjacency[i])&set(adjacency[j])):
                     continue
                 lower=np.linalg.norm(x-d[j])-r[i]-s[j]
                 if lower>clearance_m+1e-12*max(1.,r[i]+s[j]):
