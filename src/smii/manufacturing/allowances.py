@@ -77,3 +77,52 @@ __all__ = [
     "ALLOWANCE_BY_METHOD",
     "compute_seam_allowance_offset",
 ]
+
+
+def strict_variable_allowance(boundary_points, edge_width_mm):
+    """Outward bevel-joined per-edge allowance, without geometry repair.
+
+    The supplied loop must be simple, positive CCW and disk-bounding.
+    Union the base polygon, outward edge strips and bevel corner wedges.
+    Refuse detached material, interior holes or loss of base coverage.
+    No implicit fallback to zero allowance or largest component.
+    """
+    from shapely.ops import unary_union
+    pts=np.asarray(boundary_points,dtype=float)
+    widths=np.asarray(edge_width_mm,dtype=float)
+    if (pts.ndim!=2 or pts.shape[1]!=2 or len(pts)<3
+            or widths.shape!=(len(pts),) or not np.isfinite(pts).all()
+            or not np.isfinite(widths).all() or np.any(widths<0)):
+        raise ValueError("invalid variable allowance boundary")
+    poly=Polygon(pts)
+    if not poly.is_valid or not poly.exterior.is_ccw or poly.area<=0:
+        raise ValueError("allowance requires simple oriented disk boundary")
+    nxt=np.roll(pts,-1,axis=0)
+    e=nxt-pts
+    l=np.linalg.norm(e,axis=1)
+    if np.any(l<=0) or not np.isfinite(l).all():
+        raise ValueError("degenerate boundary segment")
+    outward=np.column_stack((e[:,1],-e[:,0]))/l[:,None]
+    delta=widths[:,None]*outward
+    parts=[poly]
+    for i in range(len(pts)):
+        if widths[i]>0:
+            p=Polygon([pts[i],nxt[i],nxt[i]+delta[i],pts[i]+delta[i]])
+            if not p.is_valid or p.area<=0:
+                raise ValueError("invalid allowance strip")
+            parts.append(p)
+        a,b=delta[i-1],delta[i]
+        corner=Polygon([pts[i],pts[i]+a,pts[i]+b])
+        if corner.area>0:
+            if not corner.is_valid:
+                raise ValueError("invalid allowance corner")
+            parts.append(corner)
+    cut=unary_union(parts)
+    if (cut.geom_type!="Polygon" or not cut.is_valid or len(cut.interiors)
+            or not cut.covers(poly) or not all(cut.covers(p) for p in parts)):
+        raise ValueError("allowance union failed strict material coverage")
+    contour=np.asarray(cut.exterior.coords[:-1],dtype=float)
+    if not cut.exterior.is_ccw:
+        contour=contour[::-1]
+    return {"cut_contour_mm":contour.copy(),"base_area_mm2":float(poly.area),
+            "cut_area_mm2":float(cut.area),"edge_width_mm":widths.copy()}
