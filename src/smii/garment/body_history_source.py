@@ -55,6 +55,7 @@ def produce_cloth_histories(body_vertices,body_faces,cloth_vertices,cloth_faces,
     ca=replace(aggregation,per_field=stats,per_edge_field={},diagnostics={},edges=None,
                movement_terms=terms,basis_matrix_sha256=matrix_digest(cloth_basis.matrix))
     histories={}
+    provenance={}
     for key in sorted(keys):
         raw=body_histories[key]
         if raw.get("source_carrier_sha256")!=body_digest:
@@ -67,10 +68,12 @@ def produce_cloth_histories(body_vertices,body_faces,cloth_vertices,cloth_faces,
         # model, and must declare what it is doing.
         bc=dict(boundary_conditions(key,pose.copy(),xyz.copy(),
                      {k:v.copy() for k,v in demand.items()}))
-        if not isinstance(bc.pop("provenance",None),str):
+        origin=bc.pop("provenance",None)
+        if not isinstance(origin,str) or not origin.strip():
             raise ValueError("physical boundary conditions require provenance")
         if set(bc)&{"xyz_m","demand","source_carrier_sha256"}:
             raise ValueError("boundary policy cannot replace geometry or demand")
+        provenance[key]=origin
         histories[key]={**bc,"source_carrier_sha256":cloth_digest,
                         "xyz_m":xyz,"demand":demand}
     bound=bind_rom_histories(ca,cp,histories,fields,len(cloth_vertices),
@@ -79,4 +82,6 @@ def produce_cloth_histories(body_vertices,body_faces,cloth_vertices,cloth_faces,
             "bound":bound,"body_carrier_sha256":body_digest,
             "cloth_carrier_sha256":cloth_digest,
             "body_basis_sha256":aggregation.basis_matrix_sha256,
-            "correspondence":correspondence,"promotion":0}
+            "correspondence":correspondence,"boundary_provenance":provenance,
+            "demand_scope":"nodal pullback; no continuous cross-face envelope",
+            "promotion":0}
