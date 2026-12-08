@@ -79,7 +79,7 @@ __all__ = [
 ]
 
 
-def strict_variable_allowance(boundary_points, edge_width_mm):
+def strict_variable_allowance(boundary_points, edge_width_mm, *, coverage_padding_mm=1e-8):
     """Outward bevel-joined per-edge allowance, without geometry repair.
 
     The supplied loop must be simple, positive CCW and disk-bounding.
@@ -88,6 +88,8 @@ def strict_variable_allowance(boundary_points, edge_width_mm):
     No implicit fallback to zero allowance or largest component.
     """
     from shapely.ops import unary_union
+    if not np.isfinite(coverage_padding_mm) or not 0<=coverage_padding_mm<=1e-4:
+        raise ValueError("invalid numerical allowance padding")
     pts=np.asarray(boundary_points,dtype=float)
     widths=np.asarray(edge_width_mm,dtype=float)
     if (pts.ndim!=2 or pts.shape[1]!=2 or len(pts)<3
@@ -118,11 +120,24 @@ def strict_variable_allowance(boundary_points, edge_width_mm):
                 raise ValueError("invalid allowance corner")
             parts.append(corner)
     cut=unary_union(parts)
-    if (cut.geom_type!="Polygon" or not cut.is_valid or len(cut.interiors)
-            or not cut.covers(poly) or not all(cut.covers(p) for p in parts)):
-        raise ValueError("allowance union failed strict material coverage")
+    if cut.geom_type!="Polygon" or not cut.is_valid or len(cut.interiors):
+        raise ValueError("allowance union failed strict material topology")
+    padding=0.
+    if not all(cut.covers(p) for p in parts):
+        # GEOS overlay can round a strip intersection off its generating
+        # line. Only permit an explicitly bounded OUTWARD construction;
+        # do not discard slivers, holes, components or input material.
+        if coverage_padding_mm==0:
+            raise ValueError("allowance union failed strict material coverage")
+        expanded=cut.buffer(coverage_padding_mm,join_style="round",quad_segs=8)
+        if (expanded.geom_type!="Polygon" or not expanded.is_valid or len(expanded.interiors)
+                or not expanded.covers(cut) or not all(expanded.covers(p) for p in parts)):
+            raise ValueError("allowance union failed bounded outward material coverage")
+        cut=expanded
+        padding=float(coverage_padding_mm)
     contour=np.asarray(cut.exterior.coords[:-1],dtype=float)
     if not cut.exterior.is_ccw:
         contour=contour[::-1]
     return {"cut_contour_mm":contour.copy(),"base_area_mm2":float(poly.area),
-            "cut_area_mm2":float(cut.area),"edge_width_mm":widths.copy()}
+            "cut_area_mm2":float(cut.area),"edge_width_mm":widths.copy(),
+            "coverage_padding_mm":padding}
