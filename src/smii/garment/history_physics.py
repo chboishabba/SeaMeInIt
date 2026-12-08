@@ -248,6 +248,9 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
             assembly=welded_cut_incidence(domain,uv,weld=not compliant)
             n=len(bound[0].xyz_m)
             if compliant:
+                # The split copies must be related by actual declared seams,
+                # not merely equal source labels on unrelated components.
+                assembly_source_order(domain,welded_cut_incidence(domain,uv),n)
                 transfer=reference_area_load_partition(domain,assembly,n)
                 order=transfer.order
             else:
@@ -369,15 +372,27 @@ def finite_demand_gate(row, report, *, temperature_cap_field=None,
         raise ValueError("at least one explicit physical demand consumer required")
     if not report["converged"]:
         return False
+    order=np.asarray(report["assembly_to_source"])
+    faces=order[report["assembly"]["faces"]]
+    if "xyz_m" in report and "thermal" in report and "assembly_seam_sides" in report:
+        xyz=np.asarray(report["xyz_m"])
+        temperature=np.asarray(report["thermal"]["temperature_k"])
+        seam_sides=report["assembly_seam_sides"]
+    else:
+        # Compatibility for original bijective source-only reports, never
+        # collapse a compliant seam into an averaged safety observation.
+        if len(order)!=len(row.xyz_m) or set(order)!=set(range(len(row.xyz_m))):
+            raise ValueError("split seam demand requires actual assembled state")
+        xyz=np.asarray(report["source_xyz_m"])[order]
+        temperature=np.asarray(report["source_temperature_k"])[order]
+        inverse=np.argsort(order)
+        seam_sides=tuple((inverse[a],inverse[b]) for a,b in report["seam_source_edges"])
     if temperature_cap_field is not None:
         cap=demand_lower(row,temperature_cap_field)
         if np.any(cap<=0):
             raise ValueError("temperature cap must be absolute K")
-        if np.any(report["thermal"]["temperature_k"]>cap[np.asarray(report["assembly_to_source"])]):
+        if np.any(temperature>cap[order]):
             return False
-    order=np.asarray(report["assembly_to_source"])
-    faces=order[report["assembly"]["faces"]]
-    xyz=np.asarray(report["xyz_m"])
     triangles=xyz[report["assembly"]["faces"]]
     if line_force_floor_field is not None:
         directions=np.asarray(source_directions,dtype=float)
@@ -405,7 +420,7 @@ def finite_demand_gate(row, report, *, temperature_cap_field=None,
         if len(risky):
             center=risky.mean(axis=1)
             radius=np.linalg.norm(risky-center[:,None,:],axis=2).max(axis=1)
-            for a,b in report["assembly_seam_sides"]:
+            for a,b in seam_sides:
                 edge=xyz[b]-xyz[a]
                 length2=float(edge@edge)
                 if not np.isfinite(length2) or length2<=0:
