@@ -463,7 +463,8 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
                       lower_bound_m=None, body_surface=None,
                       hinge_stiffness_j=None, preferred_hinge_angle_rad=None,
                       shell_reference_xyz=None, surface_policy=None,lagged_friction=None,
-                      stitch_stiffness_n_per_m=None,seam_conductance_w_per_k=None):
+                      stitch_stiffness_n_per_m=None,seam_conductance_w_per_k=None,
+                      refinement_policy=None):
     """Staggered steady conduction and membrane solve on the SAME sewn nodes.
 
     Temperature-dependent face laws are evaluated at the actual nodal
@@ -487,6 +488,8 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
         raise ValueError("invalid coupled solver policy or assembly")
     cage=None
     terms=()
+    hinge=None
+    stitch=None
     if surface_policy is not None:
         if body_surface is None:
             raise ValueError("surface policy requires actual body surface")
@@ -502,11 +505,13 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
         from .shell_energy import HingeBending
         if shell_reference_xyz is None and preferred_hinge_angle_rad is None:
             raise ValueError("explicit shell rest geometry or preferred angle required")
-        terms=(HingeBending.bind(x if shell_reference_xyz is None else shell_reference_xyz,
-            faces,hinge_stiffness_j,preferred_angle_rad=preferred_hinge_angle_rad),)
+        hinge=HingeBending.bind(x if shell_reference_xyz is None else shell_reference_xyz,
+            faces,hinge_stiffness_j,preferred_angle_rad=preferred_hinge_angle_rad)
+        terms=(hinge,)
     if compliant:
         from .shell_energy import StitchSprings
-        terms=terms+(StitchSprings.bind(assembly["seam_node_pairs"],stitch_stiffness_n_per_m),)
+        stitch=StitchSprings.bind(assembly["seam_node_pairs"],stitch_stiffness_n_per_m)
+        terms=terms+(stitch,)
     def material(t):
         return tuple(law(t[face].copy()) if callable(law) else law
                      for face,law in zip(faces,laws))
@@ -520,6 +525,60 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
             tolerance_n=force_tolerance_n,max_steps=steps,surface_cage=cage,
             stored_energy_terms=terms,dissipation_terms=friction)
     thermal_result=thermal(x)
+    refinement=None
+    if refinement_policy is not None:
+        cfg=dict(refinement_policy)
+        offsets=np.asarray(cfg.pop("displacements_m"),dtype=float)
+        temps=np.asarray(cfg.pop("temperature_offsets_k"),dtype=float)
+        scale=float(cfg.pop("thermal_scale_j_per_wk"))
+        if (offsets.ndim!=2 or offsets.shape[1]!=3 or not len(offsets)
+                or temps.ndim!=1 or not len(temps)
+                or not np.isfinite(offsets).all() or not np.isfinite(temps).all()
+                or not np.isfinite(scale) or scale<0):
+            raise ValueError("invalid whole-domain refinement offsets")
+        offsets=np.vstack((np.zeros(3),offsets))
+        temps=np.r_[0.,temps]
+        initial_temperature=thermal_result["temperature_k"]
+        free=np.asarray(free_mask)
+        if free.shape!=x.shape or free.dtype.kind!="b":
+            raise ValueError("invalid refinement free DOFs")
+        lower=np.full_like(x,-np.inf) if lower_bound_m is None else np.asarray(lower_bound_m)
+        candidates=[]
+        for i in range(len(x)):
+            rows=[]
+            for d,dt in product(offsets,[0.] if i in fixed_k else temps):
+                position=x[i]+d*free[i]
+                t=initial_temperature[i]+dt
+                if t>0 and np.all(position>=lower[i]):
+                    rows.append(np.r_[position,t])
+            if not rows:
+                raise ValueError("no local refinement candidate")
+            candidates.append(np.unique(np.array(rows),axis=0))
+        # Nonary address on actual initial geometry is only a partition
+        # coordinate. It never changes material rest coordinates or identity.
+        axes=np.argsort(-np.ptp(x,axis=0),kind="stable")[:2]
+        partition_uv=x[:,axes]
+        fs,shift=physical_nodal_factors(len(x),hinge=hinge,stitch=stitch,
+            seam_conductance_w_per_k=seam_conductance_w_per_k,
+            thermal_scale_j_per_wk=scale,cage=cage,friction=friction[0] if friction else None,
+            applied_n=applied_n,heat_w=heat_w,candidates=candidates)
+        refinement=refine_nodal_design(partition_uv,faces,candidates,laws,conductance,
+            face_rest_uv=assembly["face_rest_uv"],thermal_scale_j_per_wk=scale,
+            extra_factors=fs,objective_offset=shift,**cfg)
+        if refinement["incumbent"] is not None:
+            proposed=refinement["incumbent"]["state"][:,:3].copy()
+            # Thermal is solved again at the proposed geometry; the finite
+            # surrogate is not promoted into a coupled equilibrium result.
+            proposed_t=thermal(proposed)
+            try:
+                mechanical(proposed,proposed_t["temperature_k"],0)
+            except (ValueError,np.linalg.LinAlgError):
+                refinement={**refinement,"initializer_used":False}
+            else:
+                x,thermal_result=proposed,proposed_t
+                refinement={**refinement,"initializer_used":True}
+        else:
+            refinement={**refinement,"initializer_used":False}
     history=[]
     converged=False
     for _ in range(max_coupling_steps):
@@ -537,6 +596,7 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
             "converged":converged,"coupling_residual_history":tuple(history),
             "assembly":assembly,"promotion":0,
             "surface_cage":cage,"shell_terms":terms,"friction_terms":friction,
+            "finite_refinement":refinement,
             "chart_xyz_m":tuple(x[m] for m in assembly["chart_to_assembly"]),
             "chart_temperature_k":tuple(thermal_result["temperature_k"][m]
                                         for m in assembly["chart_to_assembly"])}
