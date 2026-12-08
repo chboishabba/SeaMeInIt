@@ -107,11 +107,12 @@ def _worker(case_path,root):
             raise ValueError("personal asset requires original authorized body and v2 receipt")
         if (body_path is None)!=(receipt_path is None):
             raise ValueError("body artifact and receipt required together")
-        materials=case.get("calibrated_materials")
-        if scope=="personal_asset" and materials is not None:
-            from smii.garment.material_calibration import CalibratedMembrane
-            if not materials or any(not isinstance(m,CalibratedMembrane) or m.evidence["scope"]!="measured_coupon" for m in materials.values()):
-                raise ValueError("personal asset cannot consume synthetic coupon calibration")
+        from smii.garment.material_calibration import CalibratedMembrane,CalibratedSheet
+        if scope=="personal_asset":
+            for key,kind in (("calibrated_materials",CalibratedMembrane),("calibrated_sheets",CalibratedSheet)):
+                materials=case.get(key)
+                if materials is not None and (not materials or any(not isinstance(m,kind) or m.evidence["scope"]!="measured_coupon" for m in materials.values())):
+                    raise ValueError("personal asset cannot consume synthetic coupon calibration")
         archive=Path(case["archive"]).resolve(strict=True)
         case["archive"]=archive
         archive_hash=_file_hash(archive)
@@ -167,6 +168,7 @@ def _worker(case_path,root):
             selected_material=report["selected_material_design"],
             selected_cut=report["selected_cut"],score_j=float(selected["score_j"]),
             material_calibration=manifest.get("material_calibration"),
+            thermal_calibration=manifest.get("thermal_calibration"),
             history_count=len(rows),zero_weight_count=sum(r[2]==0 for r in actual),
             native_total_samples=report["original_total_samples"],
             original_rejected_movements=report["original_rejected_movements"],
