@@ -65,7 +65,12 @@ class SparseContactCage:
         """
         if not np.array_equal(origin,self.center):
             raise ValueError("contact cage origin changed")
-        mask=np.asarray(free).ravel()
+        free=np.asarray(free)
+        if (free.shape!=origin.shape or free.dtype.kind!='b' or not np.any(free)
+                or np.shape(target)!=origin.shape or np.shape(lower)!=origin.shape
+                or type(max_sweeps) is not int or max_sweeps<1):
+            raise ValueError('invalid sparse projection domain')
+        mask=free.ravel()
         fixed=origin.ravel()
         z=np.asarray(target,dtype=float).ravel()[mask].copy()
         lo=np.maximum(np.asarray(lower).ravel()[mask],fixed[mask]-self.trust_radius_m)
@@ -181,13 +186,22 @@ class MovingSurfaceContact:
         self.max_matrix_nnz=max_matrix_nnz
         self.max_sweeps=max_sweeps
         self.sweep_max_depth=sweep_max_depth
-        if require_outside_closed:
-            check_initial_exterior(np.asarray(cloth_xyz),self.b,self.body_faces)
         for v in (self.faces,self.body,self.body_faces,self.b,self.adjacency,self.seam_node_pairs):
             if v is not None:
                 v.setflags(write=False)
         self._cache=None
         self.snapshot(cloth_xyz)
+        if require_outside_closed:
+            # Whole-triangle body clearance has already been witnessed.
+            # Winding is constant on each connected cloth component that
+            # avoids the closed body surface. No need for V*F winding tests.
+            from scipy.sparse.csgraph import connected_components
+            edge=np.concatenate((self.faces[:,[0,1]],self.faces[:,[1,2]],self.faces[:,[2,0]]))
+            graph=sparse.coo_matrix((np.ones(len(edge)),(edge[:,0],edge[:,1])),
+                                    shape=(self.node_count,self.node_count)).tocsr()
+            _,labels=connected_components(graph,directed=False)
+            _,representatives=np.unique(labels,return_index=True)
+            check_initial_exterior(np.asarray(cloth_xyz)[representatives],self.b,self.body_faces)
 
     def snapshot(self,x):
         x=np.array(x,dtype=float,copy=True)
@@ -277,6 +291,7 @@ class MovingSurfaceContact:
         report=swept_mesh_clearance(a,b,self.faces,self.body,self.body,self.body_faces,
             clearance_m=self.clearance_m-self.numerical_slack_m,
             max_pairs=self.max_pairs,max_depth=self.sweep_max_depth,
+            max_visited_pairs=self.max_visited_pairs,
             self_contact=self.self_contact,seam_node_pairs=self.seam_node_pairs)
         if not report["clear"]:
             raise ValueError("moving contact swept transition refused")
