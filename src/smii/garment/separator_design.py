@@ -32,7 +32,8 @@ def thermal_face_matrix(xyz, sheet_conductance_w_per_k):
     return matrix
 
 
-def solve_thermal_separator(xyz, faces, conductance, fixed_k, heat_w, separator):
+def solve_thermal_separator(xyz, faces, conductance, fixed_k, heat_w, separator, *,
+                            seam_links=None, seam_conductance_w_per_k=None):
     """Static Dirichlet conduction with actual interior elimination/reopening.
 
     fixed_k maps node to prescribed absolute temperature. heat_w is nodal
@@ -56,6 +57,25 @@ def solve_thermal_separator(xyz, faces, conductance, fixed_k, heat_w, separator)
         K[np.ix_(face,face)] += thermal_face_matrix(xyz[face],ki)
         for v in face:
             neighbors[v].update(int(j) for j in face if j!=v)
+    if (seam_links is None)!=(seam_conductance_w_per_k is None):
+        raise ValueError("explicit seam links and conductance required together")
+    links=np.empty((0,2),dtype=int) if seam_links is None else np.asarray(seam_links)
+    if (links.ndim!=2 or links.shape[1]!=2 or links.dtype.kind not in "iu"
+            or np.any(links<0) or np.any(links>=n) or np.any(links[:,0]==links[:,1])
+            or len({tuple(sorted(row)) for row in links.tolist()})!=len(links)):
+        raise ValueError("invalid thermal seam links")
+    sk=np.broadcast_to(np.asarray(0. if seam_conductance_w_per_k is None else
+                                  seam_conductance_w_per_k,dtype=float),(len(links),))
+    if not np.isfinite(sk).all() or np.any(sk<0):
+        raise ValueError("invalid thermal seam conductance")
+    for (a,b),value in zip(links,sk):
+        K[a,a]+=value
+        K[b,b]+=value
+        K[a,b]-=value
+        K[b,a]-=value
+        if value>0:
+            neighbors[a].add(int(b))
+            neighbors[b].add(int(a))
     # Explicit anchor reachability: a floating component is singular even
     # when numerical Cholesky happens to accept a rounded zero pivot.
     reached=set(fixed_k)
@@ -96,6 +116,7 @@ def solve_thermal_separator(xyz, faces, conductance, fixed_k, heat_w, separator)
     residual=K@t-heat
     return {"temperature_k":t,"free_residual_w":residual[free],
             "fixed_reaction_w":residual[fixed],"schur":S,
+            "seam_heat_flux_w":sk*(t[links[:,0]]-t[links[:,1]]),
             "interior":tuple(i),"separator":tuple(b),"promotion":0}
 
 
@@ -258,7 +279,7 @@ def compile_nodal_design(uv, faces, candidates, laws, conductance, *,
             "face_groups":groups,"trials":trials,"promotion":0}
 
 
-def welded_cut_incidence(domain, uv_by_chart):
+def welded_cut_incidence(domain, uv_by_chart, *, weld=True):
     """Assemble only the declared oriented seam pairs of a CutDomain.
 
     Perfect no-slip, zero thermal resistance weld model. Each chart
@@ -281,6 +302,7 @@ def welded_cut_incidence(domain, uv_by_chart):
         i,j=root(i),root(j)
         parent[max(i,j)]=min(i,j)
 
+    pairs=set()
     for edge,sides in domain.seam_pairs.items():
         if len(sides)!=2:
             raise ValueError("unpaired seam")
@@ -301,8 +323,12 @@ def welded_cut_incidence(domain, uv_by_chart):
             raise ValueError("seam source orientation mismatch")
         c,a,b,_=left
         d,e,f,_=right
-        union(int(offsets[c]+a),int(offsets[d]+f))
-        union(int(offsets[c]+b),int(offsets[d]+e))
+        for u,v in ((int(offsets[c]+a),int(offsets[d]+f)),
+                    (int(offsets[c]+b),int(offsets[d]+e))):
+            if u!=v:
+                pairs.add(tuple(sorted((u,v))))
+            if weld:
+                union(u,v)
     roots=sorted({root(i) for i in range(len(parent))})
     ids={v:i for i,v in enumerate(roots)}
     maps=tuple(np.array([ids[root(i)] for i in range(offsets[c],offsets[c+1])])
@@ -323,7 +349,9 @@ def welded_cut_incidence(domain, uv_by_chart):
     return {"chart_to_assembly":maps,
             "faces":np.array([r[1] for r in records]),
             "face_rest_uv":np.array([r[2] for r in records]),
-            "node_count":len(roots)}
+            "node_count":len(roots), "ideal_weld":weld,
+            "seam_node_pairs":np.empty((0,2),dtype=int) if weld else
+                np.asarray(sorted(pairs),dtype=int).reshape(-1,2)}
 
 
 def compile_welded_cut_design(domain, uv_by_chart, partition_uv, candidates,
@@ -346,7 +374,8 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
                       force_tolerance_n=1e-7, membrane_steps=500,
                       lower_bound_m=None, body_surface=None,
                       hinge_stiffness_j=None, preferred_hinge_angle_rad=None,
-                      shell_reference_xyz=None, surface_policy=None,lagged_friction=None):
+                      shell_reference_xyz=None, surface_policy=None,lagged_friction=None,
+                      stitch_stiffness_n_per_m=None,seam_conductance_w_per_k=None):
     """Staggered steady conduction and membrane solve on the SAME sewn nodes.
 
     Temperature-dependent face laws are evaluated at the actual nodal
@@ -356,7 +385,10 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
     collision, friction or stability/global minimum claim.
     """
     from .membrane_equilibrium import solve_membrane_equilibrium
-    assembly=welded_cut_incidence(domain,uv_by_chart)
+    compliant=stitch_stiffness_n_per_m is not None
+    if compliant!=(seam_conductance_w_per_k is not None):
+        raise ValueError("explicit mechanical and thermal seam laws required together")
+    assembly=welded_cut_incidence(domain,uv_by_chart,weld=not compliant)
     faces=assembly["faces"]
     x=np.array(initial_xyz,dtype=float,copy=True)
     if (x.shape!=(assembly["node_count"],3) or len(laws)!=len(faces)
@@ -384,11 +416,16 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
             raise ValueError("explicit shell rest geometry or preferred angle required")
         terms=(HingeBending.bind(x if shell_reference_xyz is None else shell_reference_xyz,
             faces,hinge_stiffness_j,preferred_angle_rad=preferred_hinge_angle_rad),)
+    if compliant:
+        from .shell_energy import StitchSprings
+        terms=terms+(StitchSprings.bind(assembly["seam_node_pairs"],stitch_stiffness_n_per_m),)
     def material(t):
         return tuple(law(t[face].copy()) if callable(law) else law
                      for face,law in zip(faces,laws))
     def thermal(y):
-        return solve_thermal_separator(y,faces,conductance,fixed_k,heat_w,separator)
+        return solve_thermal_separator(y,faces,conductance,fixed_k,heat_w,separator,
+            seam_links=assembly['seam_node_pairs'] if compliant else None,
+            seam_conductance_w_per_k=seam_conductance_w_per_k)
     def mechanical(y,t,steps):
         return solve_membrane_equilibrium(None,faces,y,material(t),applied_n,free_mask,
             face_rest_uv=assembly["face_rest_uv"],lower_bound_m=lower_bound_m,
