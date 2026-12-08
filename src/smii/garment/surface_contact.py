@@ -245,7 +245,7 @@ def swept_pair_clearance(a0,a1,b0,b1,*,clearance_m,max_depth=12):
 
 def swept_mesh_clearance(cloth_start,cloth_end,cloth_faces,body_start,body_end,body_faces,
                          *,clearance_m,max_pairs=100000,max_depth=12,self_contact=True,
-                         seam_node_pairs=None,max_visited_pairs=1000000):
+                         seam_node_pairs=None,max_visited_pairs=1000000,incident_guard=False):
     """Whole-domain swept sphere broad phase followed by retained-axis checks.
 
     The convex hull of six endpoint corners encloses every point of a
@@ -277,9 +277,10 @@ def swept_mesh_clearance(cloth_start,cloth_end,cloth_faces,body_start,body_end,b
     ca,ra=envelope(a0,a1)
     cb,rb=envelope(b0,b1)
     checked=0
+    incident_checked=0
     visited=0
     def check(c,d,r,s,p0,p1,q0,q1,kind):
-        nonlocal checked,visited
+        nonlocal checked,visited,incident_checked
         tree=cKDTree(d)
         max_extent=float(np.max(np.abs(d)))
         max_radius=float(s.max())
@@ -290,7 +291,10 @@ def swept_mesh_clearance(cloth_start,cloth_end,cloth_faces,body_start,body_end,b
                 visited+=1
                 if visited>max_visited_pairs:
                     return ("broad_phase_budget",kind,i,j)
-                if kind=="self" and (j>=i or set(adjacency[i])&set(adjacency[j])):
+                if kind=="self" and j>=i:
+                    continue
+                incident=kind=="self" and bool(set(adjacency[i])&set(adjacency[j]))
+                if incident and not incident_guard:
                     continue
                 lower=np.linalg.norm(x-d[j])-r[i]-s[j]
                 if lower>clearance_m+1e-12*max(1.,r[i]+s[j]):
@@ -298,6 +302,12 @@ def swept_mesh_clearance(cloth_start,cloth_end,cloth_faces,body_start,body_end,b
                 checked+=1
                 if checked>max_pairs:
                     return ("budget",kind,i,j)
+                if incident:
+                    from .incident_contact import incident_pair_clearance
+                    incident_checked+=1
+                    if not incident_pair_clearance(p0[i],p1[i],q0[j],q1[j],adjacency[i],adjacency[j],max_depth=max_depth):
+                        return ("incident_unresolved_or_collision",kind,i,j)
+                    continue
                 if not swept_pair_clearance(p0[i],p1[i],q0[j],q1[j],
                                             clearance_m=clearance_m,max_depth=max_depth):
                     return ("unresolved_or_collision",kind,i,j)
@@ -305,5 +315,5 @@ def swept_mesh_clearance(cloth_start,cloth_end,cloth_faces,body_start,body_end,b
     refusal=check(ca,cb,ra,rb,a0,a1,b0,b1,"body")
     if refusal is None and self_contact:
         refusal=check(ca,ca,ra,ra,a0,a1,a0,a1,"self")
-    return {"clear":refusal is None,"checked_pairs":checked,"visited_pairs":visited,"refusal":refusal,
+    return {"clear":refusal is None,"checked_pairs":checked,"visited_pairs":visited,"incident_checked_pairs":incident_checked,"refusal":refusal,
             "promotion":0}
