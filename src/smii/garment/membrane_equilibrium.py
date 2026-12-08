@@ -11,7 +11,8 @@ from .joint_metric import metric_response, assemble_internal_force, equilibrium_
 def solve_membrane_equilibrium(uv, faces, initial_xyz, law, applied_n, free_mask,
                                *, tolerance_n=1e-8, max_steps=500,
                                initial_step_m_per_n=1., max_backtracks=40,
-                               face_rest_uv=None, lower_bound_m=None):
+                               face_rest_uv=None, lower_bound_m=None, surface_cage=None,
+                               stored_energy_terms=(), dissipation_terms=()):
     """Conservative backtracked descent on the declared finite membrane.
 
     The constraints are fixed Cartesian DOFs and the existing hard material
@@ -47,7 +48,14 @@ def solve_membrane_equilibrium(uv, faces, initial_xyz, law, applied_n, free_mask
             raise ValueError("invalid face rest geometry")
         expanded=np.arange(3*len(faces)).reshape(-1,3)
 
+    stored_energy_terms=tuple(stored_energy_terms)
+    dissipation_terms=tuple(dissipation_terms)
+    if surface_cage is not None and not surface_cage.feasible(x):
+        raise ValueError("initial surface cage infeasible")
+
     def state(y):
+        if surface_cage is not None and not surface_cage.feasible(y):
+            return None
         if rest is None:
             result = metric_response(uv, faces, y, law)
         else:
@@ -56,15 +64,37 @@ def solve_membrane_equilibrium(uv, faces, initial_xyz, law, applied_n, free_mask
         if not result["admissible"]:
             return None
         internal = assemble_internal_force(faces, result["internal_corner_force_n"], len(y))
+        stored_extra=0.
+        dissipation=0.
+        for terms,stored in ((stored_energy_terms,True),(dissipation_terms,False)):
+            for term in terms:
+                energy,force=term.response(y)
+                force=np.asarray(force,dtype=float)
+                if (force.shape!=y.shape or not np.isfinite(force).all()
+                        or not np.isfinite(energy) or energy<0):
+                    raise ValueError("invalid extra mechanical response")
+                internal=internal+force
+                if stored:
+                    stored_extra+=float(energy)
+                else:
+                    dissipation+=float(energy)
+        result={**result,"extra_stored_energy_j":stored_extra,
+                "incremental_dissipation_j":dissipation,
+                "total_stored_energy_j":float(result["energy_j"].sum()+stored_extra)}
         net = internal + load
         # On an active lower bound, reaction can only push in the positive
         # Cartesian direction. Fixed DOFs have separate reaction demand.
         contact = np.where(free & (y==lower),np.maximum(-net,0.),0.)
+        surface_report={}
+        if surface_cage is not None:
+            contact,surface_report=surface_cage.balance(y,net,free,lower)
         balance = equilibrium_residual(internal, load+contact, free)
+        balance.update(surface_report)
+        balance["unconstrained_force_n"]=np.where(free,net,0.)
         balance["contact_reaction_n"] = contact
         balance["active_contact"] = free & (y==lower)
         balance["max_penetration_m"] = float(np.max(np.maximum(lower-y,0.)))
-        potential = float(result["energy_j"].sum() - np.sum(load*y))
+        potential = float(result["total_stored_energy_j"]+dissipation - np.sum(load*y))
         if not np.isfinite(potential):
             raise ValueError("nonfinite total potential")
         return potential, balance, result
@@ -78,18 +108,20 @@ def solve_membrane_equilibrium(uv, faces, initial_xyz, law, applied_n, free_mask
         if current[1]["max_free_component_n"] <= tolerance_n:
             reason = "free_force_tolerance"
             break
-        direction = current[1]["free_residual_n"]
+        direction = (current[1]["free_residual_n"] if surface_cage is None
+                     else current[1]["unconstrained_force_n"])
         step = initial_step_m_per_n
         accepted = False
         for _ in range(max_backtracks):
-            trial = np.maximum(x + step*direction,lower)
-            # Actual projected displacement is used in the Armijo test.
-            descent=float(np.sum(direction*(trial-x)))
             try:
+                trial = np.maximum(x + step*direction,lower) if surface_cage is None else (
+                    surface_cage.project(x+step*direction,free,x,lower))
+                # Actual projected displacement is used in the Armijo test.
+                descent=float(np.sum(direction*(trial-x)))
                 nxt = state(trial)
-            except (ValueError, np.linalg.LinAlgError):
+            except (ValueError, RuntimeError, np.linalg.LinAlgError):
                 nxt = None
-            if nxt is not None and nxt[0] <= current[0] - 1e-4*descent:
+            if nxt is not None and descent>0 and nxt[0] <= current[0] - 1e-4*descent:
                 x, current = trial, nxt
                 history.append(current[0])
                 accepted = True
