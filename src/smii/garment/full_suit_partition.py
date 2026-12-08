@@ -245,17 +245,10 @@ class FullSuitPartitioner:
             ))
         if set(material_atlas) != set(range(len(tri))):
             raise ValueError("selected material atlas does not cover source faces")
-        seams = []
-        boundaries = {}
-        for e,sides in domain.seam_pairs.items():
-            local = []
-            for i,(cid,a,b,_) in enumerate(sides):
-                source = tuple(int(x) for x in domain.charts[cid].source_vertex_ids[[a,b]])
-                local.append(SeamSide(charts[cid].chart_id,source,source,bool(i),(a,b)))
-            seam_id = f"edge_{e[0]}_{e[1]}"
-            seams.append(SeamConnection(seam_id,local[0],local[1],
-                self.config.allowance_mm,self.config.seam_type))
-            boundaries[seam_id] = BoundaryKind.SEAM
+        from .seam_topology import ordered_cut_seams
+        seams=ordered_cut_seams(domain,[c.chart_id for c in charts],
+            allowance_mm=self.config.allowance_mm,seam_type=self.config.seam_type)
+        boundaries={seam.seam_id:BoundaryKind.SEAM for seam in seams}
         for e,rows in incidence(tri).items():
             if len(rows)==1:
                 boundaries[f"opening_{e[0]}_{e[1]}"] = BoundaryKind.OPENING
