@@ -260,6 +260,8 @@ def swept_mesh_clearance(cloth_start,cloth_end,cloth_faces,body_start,body_end,b
             or type(max_visited_pairs) is not int or max_visited_pairs<1
             or type(max_depth) is not int or not 0<=max_depth<=20):
         raise ValueError("invalid swept mesh budget")
+    if incident_guard and not self_contact:
+        raise ValueError("incident guard requires self contact")
     if np.shape(cloth_start)!=np.shape(cloth_end) or np.shape(body_start)!=np.shape(body_end):
         raise ValueError("swept carrier identity changed")
     cf=np.asarray(cloth_faces)
