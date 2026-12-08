@@ -1,0 +1,196 @@
+"""Conservative whole-face separation for independent cloth and body meshes.
+
+Reference contact cage, NOT C-IPC or a general nonlinear contact solver.
+For each pair retain a separating unit axis and enforce ALL support
+inequalities. Linear feasible motion cannot tunnel through that pair.
+False refusals are possible; never infer anatomy or pressure.
+"""
+from dataclasses import dataclass
+import numpy as np
+from scipy.optimize import minimize, LinearConstraint, nnls
+from ..meshing.material_geometry import triangles, frame
+
+
+def separating_axis(a,b):
+    """Find a witnessed support gap, not a claim of exact minimum distance."""
+    ae=np.roll(a,-1,axis=0)-a
+    be=np.roll(b,-1,axis=0)-b
+    an=np.cross(ae[0],ae[1])
+    bn=np.cross(be[0],be[1])
+    axes=[an,bn]
+    axes.extend(np.cross(e,f) for e in ae for f in be)
+    axes.extend(np.cross(an,e) for e in ae)
+    axes.extend(np.cross(bn,e) for e in be)
+    for p in a:
+        for j,q in enumerate(b):
+            axes.append(p-q)
+            e=be[j]
+            axes.append(p-q-e*np.clip((p-q)@e/(e@e),0.,1.))
+    for p in b:
+        for j,q in enumerate(a):
+            e=ae[j]
+            axes.append(p-q-e*np.clip((p-q)@e/(e@e),0.,1.))
+    best=(-np.inf,None)
+    for axis in axes:
+        norm=np.linalg.norm(axis)
+        if not np.isfinite(norm) or norm<=1e-15:
+            continue
+        n=axis/norm
+        for v in (n,-n):
+            gap=float(np.min(a@v)-np.max(b@v))
+            if gap>best[0]:
+                best=(gap,v.copy())
+    return best
+
+
+@dataclass(frozen=True)
+class SurfaceCage:
+    matrix: np.ndarray
+    offset: np.ndarray
+    node_count: int
+    clearance_m: float
+    numerical_slack_m: float
+
+    def gaps(self,x):
+        return self.matrix@np.asarray(x,dtype=float).reshape(-1)-self.offset
+
+    def feasible(self,x):
+        g=self.gaps(x)
+        return bool(np.isfinite(g).all() and np.all(g>=-self.numerical_slack_m))
+
+    def project(self,trial,free,fixed,lower):
+        """Euclidean projection onto declared linear contact cage + bounds."""
+        mask=free.ravel()
+        origin=np.asarray(fixed,dtype=float).ravel()
+        target=np.asarray(trial,dtype=float).ravel()[mask]
+        A=self.matrix[:,mask]
+        rhs=self.offset-self.matrix[:,~mask]@origin[~mask]
+        lo=np.asarray(lower).ravel()[mask]
+        constraints=LinearConstraint(A,rhs,np.inf)
+        result=minimize(lambda z:.5*np.sum((z-target)**2),origin[mask],
+            jac=lambda z:z-target,bounds=list(zip(lo,np.full(len(lo),np.inf))),
+            constraints=[constraints],method="SLSQP",
+            options={"ftol":1e-13,"maxiter":150})
+        x=origin.copy()
+        x[mask]=result.x
+        x=x.reshape(fixed.shape)
+        if (not result.success or not self.feasible(x)
+                or np.any(x<lower-self.numerical_slack_m)):
+            raise ValueError("contact cage projection refused")
+        return x
+
+    def balance(self,x,net,free,lower):
+        """Nonnegative active-constraint reaction and original force residual.
+
+        Multipliers are cage reactions, not calibrated surface pressure.
+        Include Cartesian lower constraints in the same active solve.
+        """
+        mask=free.ravel()
+        g=self.gaps(x)
+        if not self.feasible(x):
+            raise ValueError("surface cage penetration")
+        active=np.flatnonzero(g<=self.numerical_slack_m*10)
+        rows=self.matrix[active]
+        lower_active=np.flatnonzero(mask & np.isfinite(lower.ravel())
+            & ((x-lower).ravel()<=self.numerical_slack_m*10))
+        if len(lower_active):
+            extra=np.eye(3*self.node_count)[lower_active]
+            rows=np.vstack((rows,extra))
+        reaction=np.zeros(3*self.node_count)
+        multipliers=np.zeros(len(rows))
+        if len(rows):
+            multipliers,_=nnls(rows[:,mask].T,-net.ravel()[mask])
+            reaction=rows.T@multipliers
+        return reaction.reshape(x.shape),{
+            "active_surface_rows":active,
+            "surface_multipliers_n":multipliers[:len(active)],
+            "min_surface_margin_m":float(np.min(g)) if len(g) else None,
+            "max_surface_violation_m":float(max(0.,-np.min(g))) if len(g) else 0.}
+
+
+def compile_surface_cage(cloth_xyz,cloth_faces,body_xyz,body_faces,*,
+                         clearance_m, numerical_slack_m=1e-10,max_pairs=4096,
+                         self_contact=True):
+    """One conservative whole-domain branch of contact geometry.
+
+    Every cloth/body pair and nonincident cloth/cloth pair is constrained.
+    Adjacent self faces are outside this clearance model. No closed-volume
+    inside/outside certificate; caller must establish the initial side.
+    """
+    x=np.asarray(cloth_xyz,dtype=float)
+    f=np.asarray(cloth_faces)
+    a=triangles(x,f)
+    b=triangles(body_xyz,body_faces)
+    if (not frame(a)[-1].all() or not frame(b)[-1].all()
+            or not np.isfinite([clearance_m,numerical_slack_m]).all()
+            or not 0<numerical_slack_m<clearance_m/100
+            or type(max_pairs) is not int or max_pairs<1):
+        raise ValueError("invalid surface contact domain")
+    count=len(a)*len(b)+(len(a)*(len(a)-1)//2 if self_contact else 0)
+    if count>max_pairs:
+        raise ValueError("surface contact pair budget exceeded")
+    rows=[]
+    offsets=[]
+    def axis(p,q):
+        gap,n=separating_axis(p,q)
+        if n is None or gap<clearance_m:
+            raise ValueError("no witnessed whole-face clearance")
+        return n
+    for i,p in enumerate(a):
+        for q in b:
+            n=axis(p,q)
+            rhs=float(np.max(q@n)+clearance_m)
+            for v in f[i]:
+                row=np.zeros_like(x)
+                row[v]=n
+                rows.append(row.ravel())
+                offsets.append(rhs)
+    if self_contact:
+        for i,p in enumerate(a):
+            for j in range(i):
+                if set(f[i])&set(f[j]):
+                    continue
+                n=axis(p,a[j])
+                for v in f[i]:
+                    for w in f[j]:
+                        row=np.zeros_like(x)
+                        row[v]=n
+                        row[w]=-n
+                        rows.append(row.ravel())
+                        offsets.append(clearance_m)
+    A=np.asarray(rows,dtype=float).reshape(-1,x.size)
+    h=np.asarray(offsets,dtype=float)
+    A.setflags(write=False)
+    h.setflags(write=False)
+    cage=SurfaceCage(A,h,len(x),float(clearance_m),float(numerical_slack_m))
+    if not cage.feasible(x):
+        raise ValueError("initial surface cage infeasible")
+    return cage
+
+
+def swept_pair_clearance(a0,a1,b0,b1,*,clearance_m,max_depth=12):
+    """Conservative continuous clearance for linearly moving triangles.
+
+    At each interval midpoint choose a witness axis; verify that every
+    projected endpoint support gap meets clearance. For a fixed axis,
+    each corner-pair gap is affine in time, so the whole interval passes.
+    Exhausted or intersecting intervals refuse, never sample-promote.
+    """
+    if (not np.isfinite(clearance_m) or clearance_m<=0
+            or type(max_depth) is not int or not 0<=max_depth<=20):
+        raise ValueError("invalid swept clearance policy")
+    a0,a1,b0,b1=(np.asarray(t,dtype=float) for t in (a0,a1,b0,b1))
+    if any(t.shape!=(3,3) or not np.isfinite(t).all() for t in (a0,a1,b0,b1)):
+        raise ValueError("invalid swept triangle")
+    def recurse(a,c,b,d,depth):
+        mid_a=(a+c)/2
+        mid_b=(b+d)/2
+        gap,n=separating_axis(mid_a,mid_b)
+        if n is None or gap<clearance_m:
+            return False
+        if min(np.min(a@n)-np.max(b@n),np.min(c@n)-np.max(d@n))>=clearance_m:
+            return True
+        if depth==0:
+            return False
+        return recurse(a,mid_a,b,mid_b,depth-1) and recurse(mid_a,c,mid_b,d,depth-1)
+    return recurse(a0,a1,b0,b1,max_depth)
