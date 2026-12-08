@@ -574,8 +574,6 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
     consistent=None
     if seam_quadrature not in ("lumped","consistent") or (seam_quadrature=="consistent" and seam_line_law is None):
         raise ValueError("consistent seam requires measured line law")
-    if refinement_policy is not None and (seam_quadrature=="consistent" or thermal_step is not None):
-        raise ValueError("finite initializer does not yet include consistent seam or storage factors")
     if seam_line_law is not None:
         from .seam_calibration import CalibratedSeamLine
         if not isinstance(seam_line_law,CalibratedSeamLine):
@@ -685,7 +683,7 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
         fs,shift=physical_nodal_factors(len(x),hinge=hinge,stitch=stitch,
             seam_conductance_w_per_k=seam_conductance_w_per_k,
             thermal_scale_j_per_wk=scale,cage=finite_cage,friction=friction[0] if friction else None,
-            applied_n=applied_n,heat_w=heat_w,candidates=candidates)
+            applied_n=applied_n,heat_w=heat_w,candidates=candidates,thermal_step=thermal_step)
         refinement=refine_nodal_design(partition_uv,faces,candidates,laws,conductance,
             face_rest_uv=assembly["face_rest_uv"],thermal_scale_j_per_wk=scale,
             extra_factors=fs,objective_offset=shift,**cfg)
@@ -731,7 +729,7 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
 def physical_nodal_factors(node_count, *, hinge=None, stitch=None,
                            seam_conductance_w_per_k=None, thermal_scale_j_per_wk=0.,
                            cage=None, friction=None, applied_n=None, heat_w=None,
-                           candidates=None, process_cost_j=0.):
+                           candidates=None, process_cost_j=0.,thermal_step=None):
     """Compile existing physical response owners on their exact local supports.
 
     Thermal Dirichlet functional and dead-load potential are numerical
@@ -758,7 +756,20 @@ def physical_nodal_factors(node_count, *, hinge=None, stitch=None,
                 except (ValueError,np.linalg.LinAlgError):
                     return None
             add(f"hinge:{i}",ids,hinge_cost)
-    if stitch is not None:
+    from .consistent_physics import ConsistentSeam
+    if isinstance(stitch,ConsistentSeam):
+        if seam_conductance_w_per_k is not None or stitch.jump.shape[1]!=node_count:
+            raise ValueError("inconsistent finite seam ownership")
+        for i,(row,length) in enumerate(zip(stitch.jump,stitch.length_m)):
+            ids=tuple(map(int,row.indices))
+            if not ids:
+                continue
+            w=row.data.copy()
+            k=stitch.stiffness_n_per_m2*length
+            h=stitch.conductance_w_per_mk*length
+            add(f"consistent_seam:{i}",ids,lambda z,w=w,k=k,h=h:
+                float(.5*k*np.sum((w@z[:,:3])**2)+.5*thermal_scale_j_per_wk*h*(w@(z[:,3]-z[0,3]))**2))
+    elif stitch is not None:
         for i,((a,b),k) in enumerate(zip(stitch.pairs,stitch.stiffness_n_per_m)):
             add(f"stitch:{i}",(a,b),lambda z,k=k:float(.5*k*np.sum((z[0,:3]-z[1,:3])**2)))
         if seam_conductance_w_per_k is not None:
@@ -769,6 +780,17 @@ def physical_nodal_factors(node_count, *, hinge=None, stitch=None,
                 add(f"seam_heat:{i}",(a,b),lambda z,k=k:float(.5*thermal_scale_j_per_wk*k*(z[0,3]-z[1,3])**2))
     elif seam_conductance_w_per_k is not None:
         raise ValueError("thermal seam factors require actual paired incidence")
+    if thermal_step is not None:
+        cap=np.asarray(thermal_step["capacity_j_per_k"],dtype=float)
+        old=np.asarray(thermal_step["previous_temperature_k"],dtype=float)
+        dt=float(thermal_step["dt_s"])
+        if (cap.shape!=(node_count,) or old.shape!=cap.shape or not np.isfinite(cap).all()
+                or not np.isfinite(old).all() or np.any(cap<=0) or np.any(old<=0)
+                or not np.isfinite(dt) or dt<=0):
+            raise ValueError("invalid finite thermal storage state")
+        for i,(c,t) in enumerate(zip(cap,old)):
+            add(f"storage:{i}",(i,),lambda z,c=c,t=t:
+                float(.5*thermal_scale_j_per_wk*c/dt*(z[0,3]-t)**2))
     if cage is not None:
         if cage.node_count!=node_count:
             raise ValueError("contact factor carrier mismatch")
