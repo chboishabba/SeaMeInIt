@@ -117,9 +117,12 @@ def bind_rom_histories(aggregation, projector, source_histories, required_fields
             actual=_array(raw["demand"][field],(n,))
             coeff=_array(terms[field][key].coefficients,(basis.shape[1],))
             reconstructed=_array(basis@coeff,(n,))
-            error=_array(np.abs(actual-reconstructed),(n,))
+            transfer=_array(raw.get("demand_transfer_error",{}).get(field,np.zeros(n)),(n,))
+            if np.any(transfer<0):
+                raise ValueError("negative demand transfer error")
+            error=_array(np.abs(actual-reconstructed)+transfer,(n,))
             demand[field]=MappingProxyType({"actual":actual,"reconstructed":reconstructed,
-                                            "absolute_error":error})
+                                            "absolute_error":error,"transfer_error":transfer})
         bound.append(BoundHistory(ordinal,pose_id,weights[key],xyz,
                      MappingProxyType(source),MappingProxyType(demand)))
     return tuple(bound)
