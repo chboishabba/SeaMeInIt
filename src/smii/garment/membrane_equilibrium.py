@@ -113,6 +113,7 @@ def solve_membrane_equilibrium(uv, faces, initial_xyz, law, applied_n, free_mask
             break
         force = (current[1]["free_residual_n"] if surface_cage is None
                      else current[1]["unconstrained_force_n"])
+        gradient_force=current[1]["unconstrained_force_n"]
         directions=[]
         if metric_damping_n_per_m is not None:
             from .sparse_membrane import metric_direction
@@ -132,7 +133,7 @@ def solve_membrane_equilibrium(uv, faces, initial_xyz, law, applied_n, free_mask
                         surface_cage.project(x+step*direction,free,x,lower))
                     # Armijo uses the actual negative potential gradient,
                     # not the preconditioned step (which has different units).
-                    descent=float(np.sum(force*(trial-x)))
+                    descent=float(np.sum(gradient_force*(trial-x)))
                     nxt = state(trial)
                 except (ValueError, RuntimeError, np.linalg.LinAlgError):
                     nxt = None
