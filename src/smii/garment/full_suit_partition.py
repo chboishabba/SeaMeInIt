@@ -379,13 +379,19 @@ class FullSuitPartitioner:
             from ..manufacturing.cut_realization import compile_cut_realization
             mp=dict(manufacturing_policy)
             rate=float(mp.pop("fabric_cost_j_per_m2"))
+            if "chart_grain_angles_rad" in mp:
+                raise ValueError("grain axes must come from selected material laws")
+            grain_declared=any(k in mp for k in ("sheet_warp_angle_rad","grain_tolerance_rad"))
             if not np.isfinite(rate) or rate<0:
                 raise ValueError("invalid fabric area objective rate")
             original_process=process_evaluate
             def process_evaluate(name,domain,result):
                 try:
+                    axes=tuple(tuple(law["grain_angle_rad"] for law in laws)
+                               for laws in result["chart_material_laws"]) if grain_declared else None
                     layout=compile_cut_realization(domain,result["uv_m"],
-                        seam_allowance_mm=self.config.allowance_mm,seam_type=self.config.seam_type,**mp)
+                        seam_allowance_mm=self.config.allowance_mm,seam_type=self.config.seam_type,
+                        chart_grain_angles_rad=axes,**mp)
                 except ValueError:
                     return None
                 if layout is None:
