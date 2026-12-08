@@ -84,7 +84,7 @@ class CalibratedMembrane:
     strain_hull_equations: np.ndarray
     evidence: dict
 
-    def law_for_chart(self,chart_id,chart):
+    def law_for_chart(self,chart_id,chart,uv):
         return self.law
 
     def check_response(self,response):
