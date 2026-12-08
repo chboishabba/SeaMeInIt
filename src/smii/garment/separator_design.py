@@ -569,8 +569,8 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
             proposed=refinement["incumbent"]["state"][:,:3].copy()
             # Thermal is solved again at the proposed geometry; the finite
             # surrogate is not promoted into a coupled equilibrium result.
-            proposed_t=thermal(proposed)
             try:
+                proposed_t=thermal(proposed)
                 mechanical(proposed,proposed_t["temperature_k"],0)
             except (ValueError,np.linalg.LinAlgError):
                 refinement={**refinement,"initializer_used":False}
@@ -626,7 +626,12 @@ def physical_nodal_factors(node_count, *, hinge=None, stitch=None,
             index={j:t for t,j in enumerate(ids)}
             faces=np.array([[index[j] for j in row] for row in hinge.faces[[a,b]]])
             local=HingeBending(faces,((0,1,index[u],index[v]),),np.array([k]),np.array([phase]))
-            add(f"hinge:{i}",ids,lambda z,h=local:h.response(z[:,:3])[0])
+            def hinge_cost(z,h=local):
+                try:
+                    return h.response(z[:,:3])[0]
+                except (ValueError,np.linalg.LinAlgError):
+                    return None
+            add(f"hinge:{i}",ids,hinge_cost)
     if stitch is not None:
         for i,((a,b),k) in enumerate(zip(stitch.pairs,stitch.stiffness_n_per_m)):
             add(f"stitch:{i}",(a,b),lambda z,k=k:float(.5*k*np.sum((z[0,:3]-z[1,:3])**2)))
