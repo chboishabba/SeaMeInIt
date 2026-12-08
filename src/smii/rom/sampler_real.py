@@ -1288,7 +1288,15 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--out-native-history",type=Path,
         help="Complete sampler-native geometry and proxy fields; no target remap or physical promotion.")
+    parser.add_argument("--native-history-only",action="store_true",
+        help="Acquire the native archive without claiming any target remap or downstream seam field.")
     args = parser.parse_args(argv)
+    if args.native_history_only:
+        if args.out_native_history is None or args.vertex_map!="error":
+            raise ValueError("native-history-only requires --out-native-history and no nearest remap")
+        if any(getattr(args,k) is not None for k in ("out_coeff_samples","out_rom_samples_dir",
+                "out_correspondence","out_samples","out_envelope","out_certificate","basis")):
+            raise ValueError("native-history-only cannot emit legacy target outputs")
     if args.out_coeff_samples is not None and args.basis is None:
         raise ValueError("--basis is required when using --out-coeff-samples.")
     return args
@@ -1376,7 +1384,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             )
         )
 
-    if args.vertex_map == "error":
+    if args.vertex_map == "error" and not args.native_history_only:
         if not same_ordered_geometry(
             backend.evaluate(neutral_pose), vertices, backend.native_faces(),
             body_record.get("faces"), tolerance=0.0,
@@ -1403,8 +1411,15 @@ def main(argv: Sequence[str] | None = None) -> None:
         write_native_history(args.out_native_history,neutral_vertices,backend.native_faces(),
             sampled_fields,rejected_native,total_samples=len(enriched_samples),
             provenance={"body_path":str(body_path),"body_hash":_sha256_array(vertices),
+                "body_file_sha256":_sha256_path(body_path),
                 "params_path":str(params_path),"params_hash":_sha256_path(params_path),
+                "sweep_hash":_sha256_path(sweep_path) if sweep_path else None,
+                "schedule_hash":_sha256_path(schedule_path) if schedule_path else None,
+                "native_history_only":args.native_history_only,
                 "fd_step":args.fd_step,"weights_hash":_sha256_path(weights_path)})
+    if args.native_history_only:
+        print(f"Wrote sampler-native history to {args.out_native_history}; no target mapping or promotion")
+        return
 
     source_vertex_count = len(costs)
     target_to_source_mapping: np.ndarray | None = None
