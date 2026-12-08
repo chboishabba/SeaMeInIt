@@ -7,9 +7,11 @@ bounded parameter identification and independent specimen validation.
 No inference from normalized seam penalties or clinical calibration.
 """
 from dataclasses import dataclass,replace
+from hashlib import sha256
+import json
 import numpy as np
 from scipy.spatial import ConvexHull,QhullError
-from .joint_metric import MembraneLaw,metric_response,assemble_internal_force
+from .joint_metric import MembraneLaw,metric_response
 
 
 @dataclass(frozen=True)
@@ -25,6 +27,18 @@ class CouponObservation:
     force_n: np.ndarray
     absolute_error_n: np.ndarray
     grain_angle_rad: float=0.
+
+
+def coupon_digest(row):
+    """Bind actual measured arrays and channel identity, not just names."""
+    h=sha256(json.dumps([row.specimen_id,row.evidence_id,float(row.grain_angle_rad)],
+                        ensure_ascii=False,allow_nan=False).encode())
+    for name in ("uv_m","faces","xyz_m","force_channels","force_n","absolute_error_n"):
+        a=np.ascontiguousarray(getattr(row,name),dtype="<i8" if name=="faces" else "<f8")
+        h.update(name.encode())
+        h.update(json.dumps(a.shape).encode())
+        h.update(a.tobytes())
+    return h.hexdigest()
 
 
 def _coupon(row,policy):
@@ -93,8 +107,9 @@ class CalibratedMembrane:
             for law in laws:
                 if any(not np.array_equal(law[name],getattr(self.law,name)) for name in names):
                     raise ValueError("selected material differs from measured law")
-        return all(self.check_response(r["result"]["mechanical"]["response"])
-                   for r in result["assembled_physics"]["histories"])
+        rows=result["assembled_physics"]["histories"]
+        return bool(rows) and all(self.check_response(r["result"]["mechanical"]["response"])
+                   for r in rows)
 
 
 def calibrate_membrane(training,holdout,*,material_lot,measurement_provenance,
@@ -149,8 +164,8 @@ def calibrate_membrane(training,holdout,*,material_lot,measurement_provenance,
         raise ValueError("holdout strain outside training support")
     eq.setflags(write=False)
     evidence={"scope":scope,"material_lot":material_lot,"provenance":measurement_provenance,
-        "training_evidence":[r.evidence_id for r in train],
-        "holdout_evidence":[r.evidence_id for r in test],
+        "training_evidence":[{"specimen":r.specimen_id,"id":r.evidence_id,"sha256":coupon_digest(r)} for r in train],
+        "holdout_evidence":[{"specimen":r.specimen_id,"id":r.evidence_id,"sha256":coupon_digest(r)} for r in test],
         "coefficient_order":["warp","weft","shear","coupling"],
         "coefficients_n_per_m":k.tolist(),"conditional_error_n_per_m":radius.tolist(),
         "strain_hull_equations":eq.tolist(),"weighted_condition":float(s[0]/s[-1]),
