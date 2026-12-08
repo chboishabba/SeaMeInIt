@@ -245,7 +245,7 @@ def swept_pair_clearance(a0,a1,b0,b1,*,clearance_m,max_depth=12):
 
 def swept_mesh_clearance(cloth_start,cloth_end,cloth_faces,body_start,body_end,body_faces,
                          *,clearance_m,max_pairs=100000,max_depth=12,self_contact=True,
-                         seam_node_pairs=None):
+                         seam_node_pairs=None,max_visited_pairs=1000000):
     """Whole-domain swept sphere broad phase followed by retained-axis checks.
 
     The convex hull of six endpoint corners encloses every point of a
@@ -257,6 +257,7 @@ def swept_mesh_clearance(cloth_start,cloth_end,cloth_faces,body_start,body_end,b
     from scipy.spatial import cKDTree
     if (not np.isfinite(clearance_m) or clearance_m<=0
             or type(max_pairs) is not int or max_pairs<1
+            or type(max_visited_pairs) is not int or max_visited_pairs<1
             or type(max_depth) is not int or not 0<=max_depth<=20):
         raise ValueError("invalid swept mesh budget")
     if np.shape(cloth_start)!=np.shape(cloth_end) or np.shape(body_start)!=np.shape(body_end):
@@ -276,8 +277,9 @@ def swept_mesh_clearance(cloth_start,cloth_end,cloth_faces,body_start,body_end,b
     ca,ra=envelope(a0,a1)
     cb,rb=envelope(b0,b1)
     checked=0
+    visited=0
     def check(c,d,r,s,p0,p1,q0,q1,kind):
-        nonlocal checked
+        nonlocal checked,visited
         tree=cKDTree(d)
         max_extent=float(np.max(np.abs(d)))
         max_radius=float(s.max())
@@ -285,6 +287,9 @@ def swept_mesh_clearance(cloth_start,cloth_end,cloth_faces,body_start,body_end,b
             radius=r[i]+max_radius+clearance_m
             radius+=1e-12*max(1.,radius,float(np.linalg.norm(x)),max_extent)
             for j in sorted(tree.query_ball_point(x,np.nextafter(radius,np.inf))):
+                visited+=1
+                if visited>max_visited_pairs:
+                    return ("broad_phase_budget",kind,i,j)
                 if kind=="self" and (j>=i or set(adjacency[i])&set(adjacency[j])):
                     continue
                 lower=np.linalg.norm(x-d[j])-r[i]-s[j]
@@ -300,5 +305,5 @@ def swept_mesh_clearance(cloth_start,cloth_end,cloth_faces,body_start,body_end,b
     refusal=check(ca,cb,ra,rb,a0,a1,b0,b1,"body")
     if refusal is None and self_contact:
         refusal=check(ca,ca,ra,ra,a0,a1,a0,a1,"self")
-    return {"clear":refusal is None,"checked_pairs":checked,"refusal":refusal,
+    return {"clear":refusal is None,"checked_pairs":checked,"visited_pairs":visited,"refusal":refusal,
             "promotion":0}
