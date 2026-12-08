@@ -98,3 +98,44 @@ def test_bounded_runner_timeout_and_no_overwrite(tmp_path):
     assert not (target/"selected").exists()
     with pytest.raises(FileExistsError):
         run_bounded(case,target,timeout_s=1)
+
+
+def test_personal_scope_cannot_skip_original_body_authorization(tmp_path):
+    from smii.pipelines.native_acceptance import run_bounded
+    case=tmp_path/"personal.py"
+    case.write_text("def build_case(root):\n    return {'scope':'personal_asset'}\n")
+    target=tmp_path/"personal"
+    assert run_bounded(case,target,timeout_s=90)==1
+    data=json.loads((target/"checkpoint.json").read_text())
+    assert data["phase"]=="error" and "original authorized body" in data["message"]
+    assert not (target/"selected").exists()
+
+
+def test_original_body_gate_binds_actual_native_order_and_bytes(tmp_path):
+    from smii.meshing.body_carrier_v2_builder import build_body_carrier_receipt_v2
+    from smii.pipelines.native_acceptance import authorize_native_body
+    from hashlib import sha256
+    b=np.array([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.],[0.,0.,1.]])
+    f=np.array([[0,2,1],[0,1,3],[1,2,3],[2,0,3]])
+    mesh=tmp_path/"body.npz"
+    np.savez(mesh,vertices=b,faces=f)
+    digest=sha256(mesh.read_bytes()).hexdigest()
+    topo={"vertex_count":4,"face_count":4}
+    policy=dict(source_hash="a"*64,raw_reprojection_hash="b"*64,
+        refined_pre_repair_hash="c"*64,repaired_export_hash=digest,
+        refinement_receipt_hash="d"*64,refinement_decision="abstain",
+        raw_topology=topo,refined_pre_repair_topology=topo,final_export_topology=topo,
+        topology_label="synthetic_tetra",final_geometry_finite=True,final_topology_valid=True,
+        final_landmark_residuals={},final_skull_rigidity_residual=.1,
+        body_fit_confidence=.9,trust_level="high",severity="pass")
+    receipt=build_body_carrier_receipt_v2(**policy).to_json(tmp_path/"receipt.json")
+    native={"neutral_vertices":b,"native_faces":f}
+    assert authorize_native_body(native,mesh,receipt)["authorized_body_sha256"]==digest
+    with pytest.raises(ValueError,match="registered material transport"):
+        authorize_native_body({**native,"native_faces":f[::-1]},mesh,receipt)
+    refused=build_body_carrier_receipt_v2(**{**policy,"trust_level":"low"}).to_json(tmp_path/"low.json")
+    with pytest.raises(ValueError,match="authorization refused"):
+        authorize_native_body(native,mesh,refused)
+    np.savez(mesh,vertices=b+.1,faces=f)
+    with pytest.raises(ValueError,match="bytes changed"):
+        authorize_native_body(native,mesh,receipt)
