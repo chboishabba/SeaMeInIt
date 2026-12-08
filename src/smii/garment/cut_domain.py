@@ -195,7 +195,8 @@ def exact_cut_family(internal_edges, *, max_edges=12):
         yield from combinations(edges,k)
 
 
-def _select_cut_domain(vertices, faces, candidates, forbidden_edges, evaluate, score_of):
+def _select_cut_domain(vertices, faces, candidates, forbidden_edges, evaluate, score_of, *,
+                       evaluate_bounded=None,score_ceiling_j=None):
     """Choose among actual materialized candidates, not topology scores alone.
 
     The caller supplies conservative prohibited FOOTPRINT edges over admitted
@@ -218,7 +219,16 @@ def _select_cut_domain(vertices, faces, candidates, forbidden_edges, evaluate, s
         if not all(chart.is_disk for chart in domain.charts):
             evaluated.append((cut, None, "not_disk_chart"))
             continue
-        payload = evaluate(domain)
+        if evaluate_bounded is None:
+            payload=evaluate(domain)
+        else:
+            from .joint_metric import ObjectiveBoundPruned
+            ceiling=score_ceiling_j if best is None else min(best[0][0],score_ceiling_j if score_ceiling_j is not None else best[0][0])
+            try:
+                payload=evaluate_bounded(domain,ceiling)
+            except ObjectiveBoundPruned as exc:
+                evaluated.append((cut,None,str(exc)))
+                continue
         if payload is None:
             evaluated.append((cut, None, "evaluation_refused"))
             continue
@@ -240,14 +250,16 @@ def select_cut_domain(vertices, faces, candidates, forbidden_edges,
     return (None if best is None else best[:2]), compared
 
 
-def select_cut_domain_result(vertices, faces, candidates, forbidden_edges, evaluate):
+def select_cut_domain_result(vertices, faces, candidates, forbidden_edges, evaluate, *,
+                             evaluate_bounded=None,score_ceiling_j=None):
     """Keep the actual winning evaluation, rather than re-solving it later.
 
     A repeated callback may produce another chart/material state with the
     same scalar objective. The selected payload is part of the result.
     """
     return _select_cut_domain(vertices, faces, candidates, forbidden_edges,
-                              evaluate, lambda x: x["score_j"])
+                              evaluate, lambda x: x["score_j"],evaluate_bounded=evaluate_bounded,
+                              score_ceiling_j=score_ceiling_j)
 
 
 def geometry_cut_family(vertices,faces,edge_cost,forbidden_edges=(),*,max_candidates=64,
