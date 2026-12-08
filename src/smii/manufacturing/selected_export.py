@@ -333,6 +333,7 @@ def selected_assembly_arrays(pattern,physical,*,tolerance_mm):
         if any(s is None for s in states):
             raise ValueError("selected friction history incomplete")
         previous=None
+        original_bf=None
         for x,s,row in zip(xyz,states,histories):
             a=np.asarray(s["frame_axes"])
             N=np.asarray(s["normal_load_n"])
@@ -353,6 +354,12 @@ def selected_assembly_arrays(pattern,physical,*,tolerance_mm):
             result=row["result"]
             body=result["friction_body_xyz_m"]
             bf=result["friction_body_faces"]
+            cage=result["surface_cage"]
+            if (original_bf is not None and not np.array_equal(bf,original_bf)) or (
+                    hasattr(cage,"body") and (not np.array_equal(body,cage.body)
+                    or not np.array_equal(bf,cage.body_faces))):
+                raise ValueError("selected friction body incidence changed")
+            original_bf=bf
             if previous is not None:
                 keep=(previous["normal_load_n"]>0)&(N>0)
                 expected=transport_predecessor(body,bf,ids,previous,N,s["plastic_before_m"])
