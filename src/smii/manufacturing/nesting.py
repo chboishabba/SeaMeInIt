@@ -48,7 +48,7 @@ class NestingResult:
 def nest_charts_deterministic(
     charts: Sequence[PatternChart],
     config: NestingConfig | None = None,
-    *, cut_contours_mm=None,
+    *, cut_contours_mm=None, rotations_by_chart=None,
 ) -> NestingResult:
     """Pack pattern charts onto a continuous fabric roll using deterministic shelf packing."""
     cfg = config or NestingConfig()
@@ -62,6 +62,8 @@ def nest_charts_deterministic(
         raise ValueError("invalid nesting policy")
     if cut_contours_mm is not None and set(cut_contours_mm)!={c.chart_id for c in charts}:
         raise ValueError("strict cut contours must cover actual charts")
+    if rotations_by_chart is not None and set(rotations_by_chart)!={c.chart_id for c in charts}:
+        raise ValueError('grain-admitted rotation roster must cover charts')
     chart_data=[]
     unplaced=[]
     total_chart_area=0.
@@ -75,7 +77,10 @@ def nest_charts_deterministic(
         if (not poly.is_valid or poly.area<=0 or not poly.covers(Polygon(pts))):
             raise ValueError("invalid or incomplete cut contour")
         options=[]
-        for angle in cfg.allowed_rotations_deg:
+        rotations=cfg.allowed_rotations_deg if rotations_by_chart is None else rotations_by_chart[chart.chart_id]
+        if any(a not in cfg.allowed_rotations_deg for a in rotations):
+            raise ValueError('rotation outside declared machine policy')
+        for angle in rotations:
             r=np.deg2rad(angle)
             affine=np.array([[np.cos(r),-np.sin(r)],[np.sin(r),np.cos(r)]])
             transformed=cut_pts@affine.T
