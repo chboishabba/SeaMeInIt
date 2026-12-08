@@ -377,6 +377,7 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
         return {"objective_j":float(np.asarray(weights)@energy),
                 "swept_trajectory":tuple(swept),
                 "seam_calibration":None if seam_line is None else deepcopy(seam_line.evidence),
+                "seam_quadrature":policy.get("seam_quadrature","lumped") if seam_line is not None else None,
                 "history_energy_j":tuple(energy),"history_dissipation_j":tuple(dissipated),"histories":tuple(reports),"promotion":0}
     return evaluate
 
