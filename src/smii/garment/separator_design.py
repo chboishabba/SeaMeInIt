@@ -520,7 +520,7 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
                       hinge_stiffness_j=None, preferred_hinge_angle_rad=None,
                       shell_reference_xyz=None, surface_policy=None,lagged_friction=None,
                       stitch_stiffness_n_per_m=None,seam_conductance_w_per_k=None,
-                      refinement_policy=None,thermal_solver_policy=None):
+                      refinement_policy=None,thermal_solver_policy=None,metric_damping_n_per_m=None):
     """Staggered steady conduction and membrane solve on the SAME sewn nodes.
 
     Temperature-dependent face laws are evaluated at the actual nodal
@@ -579,7 +579,8 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
         return solve_membrane_equilibrium(None,faces,y,material(t),applied_n,free_mask,
             face_rest_uv=assembly["face_rest_uv"],lower_bound_m=lower_bound_m,
             tolerance_n=force_tolerance_n,max_steps=steps,surface_cage=cage,
-            stored_energy_terms=terms,dissipation_terms=friction)
+            stored_energy_terms=terms,dissipation_terms=friction,
+            metric_damping_n_per_m=metric_damping_n_per_m)
     thermal_result=thermal(x)
     refinement=None
     if refinement_policy is not None:
