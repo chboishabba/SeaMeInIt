@@ -520,7 +520,7 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
                       hinge_stiffness_j=None, preferred_hinge_angle_rad=None,
                       shell_reference_xyz=None, surface_policy=None,lagged_friction=None,
                       stitch_stiffness_n_per_m=None,seam_conductance_w_per_k=None,
-                      refinement_policy=None,thermal_solver_policy=None,metric_damping_n_per_m=None):
+                      refinement_policy=None,thermal_solver_policy=None,metric_damping_n_per_m=None,seam_line_law=None):
     """Staggered steady conduction and membrane solve on the SAME sewn nodes.
 
     Temperature-dependent face laws are evaluated at the actual nodal
@@ -530,10 +530,17 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
     collision, friction or stability/global minimum claim.
     """
     from .membrane_equilibrium import solve_membrane_equilibrium
-    compliant=stitch_stiffness_n_per_m is not None
-    if compliant!=(seam_conductance_w_per_k is not None):
+    if seam_line_law is not None and (stitch_stiffness_n_per_m is not None or seam_conductance_w_per_k is not None):
+        raise ValueError("choose measured seam line or explicit nodal coefficients")
+    compliant=seam_line_law is not None or stitch_stiffness_n_per_m is not None
+    if seam_line_law is None and compliant!=(seam_conductance_w_per_k is not None):
         raise ValueError("explicit mechanical and thermal seam laws required together")
     assembly=welded_cut_incidence(domain,uv_by_chart,weld=not compliant)
+    if seam_line_law is not None:
+        from .seam_calibration import CalibratedSeamLine
+        if not isinstance(seam_line_law,CalibratedSeamLine):
+            raise ValueError("expected calibrated seam line")
+        stitch_stiffness_n_per_m,seam_conductance_w_per_k=seam_line_law.coefficients(domain,uv_by_chart,assembly)
     faces=assembly["faces"]
     x=np.array(initial_xyz,dtype=float,copy=True)
     if (x.shape!=(assembly["node_count"],3) or len(laws)!=len(faces)
