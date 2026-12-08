@@ -37,6 +37,41 @@ def _file_hash(path):
     return h.hexdigest()
 
 
+def authorize_native_body(native,body_path,receipt_path):
+    """Use existing final-export authorization, then exact native readback.
+
+    The sampler-native topology can differ from the repaired personal body.
+    Nearest-neighbour proxy remap cannot authorize physical ROM on that
+    body. Refuse that branch until a registered material map is supplied.
+    """
+    import numpy as np
+    from smii.meshing.body_carrier_v2_io import load_body_carrier_receipt_v2
+    from smii.meshing.body_carrier_v2_builder import can_consume_body_receipt_v2
+    from smii.meshing.body_carrier_v2_policy import decide_body_authorization
+    receipt=load_body_carrier_receipt_v2(receipt_path)
+    decision,blockers=decide_body_authorization(
+        trust_level=receipt.trust_level,severity=receipt.severity,
+        confidence=receipt.body_fit_confidence,skull_residual=receipt.final_skull_rigidity_residual,
+        geometry_finite=receipt.final_geometry_finite,topology_valid=receipt.final_topology_valid,
+        confidence_threshold=receipt.confidence_threshold,skull_threshold=receipt.skull_residual_threshold)
+    if (decision!="promote" or blockers or not can_consume_body_receipt_v2(receipt,"manufacturing_export")):
+        raise ValueError("original body authorization refused native production")
+    digest=_file_hash(body_path)
+    if digest!=receipt.repaired_export_hash:
+        raise ValueError("authorized body bytes changed")
+    with np.load(body_path,allow_pickle=False) as data:
+        vertices=data["vertices"]
+        faces=data["faces"]
+    if (len(vertices)!=receipt.vertex_count or len(faces)!=receipt.face_count
+            or not np.array_equal(vertices,native["neutral_vertices"])
+            or not np.array_equal(faces,native["native_faces"])):
+        raise ValueError("native neutral differs from authorized body; registered material transport required")
+    if _file_hash(body_path)!=digest:
+        raise ValueError("authorized body changed during readback")
+    return {"authorized_body_sha256":digest,"body_receipt_sha256":_file_hash(receipt_path),
+            "body_authorization":"original promoted final-export body, exact native ordered geometry"}
+
+
 def _worker(case_path,root):
     phase="load_case"
     try:
@@ -54,6 +89,12 @@ def _worker(case_path,root):
         if scope not in ("synthetic","personal_asset"):
             raise ValueError("explicit synthetic or personal_asset scope required")
         config=case.pop("config",None)
+        body_path=case.pop("authorized_body_path",None)
+        receipt_path=case.pop("body_receipt_path",None)
+        if scope=="personal_asset" and (body_path is None or receipt_path is None):
+            raise ValueError("personal asset requires original authorized body and v2 receipt")
+        if (body_path is None)!=(receipt_path is None):
+            raise ValueError("body artifact and receipt required together")
         archive=Path(case["archive"]).resolve(strict=True)
         case["archive"]=archive
         archive_hash=_file_hash(archive)
@@ -63,9 +104,10 @@ def _worker(case_path,root):
         _checkpoint(root,phase,scope=scope,archive_sha256=archive_hash)
         native=read_native_history(archive)
         # Archive validation, not a claim of anatomical/clinical validity.
+        authority={} if body_path is None else authorize_native_body(native,body_path,receipt_path)
         del native
         phase="whole_design"
-        _checkpoint(root,phase,scope=scope,archive_sha256=archive_hash)
+        _checkpoint(root,phase,scope=scope,archive_sha256=archive_hash,**authority)
         pattern,report=FullSuitPartitioner(config).partition_from_native_history(**case)
         if pattern is None:
             _checkpoint(root,"refused",scope=scope,archive_sha256=archive_hash,
@@ -91,7 +133,10 @@ def _worker(case_path,root):
         manifest=json.loads(paths["manifest"].read_text())
         if manifest["assembly_history_count"]!=len(rows):
             raise ValueError("serialized history count mismatch")
-        _checkpoint(root,"complete",scope=scope,archive_sha256=archive_hash,
+        if authority and (_file_hash(body_path)!=authority["authorized_body_sha256"]
+                          or _file_hash(receipt_path)!=authority["body_receipt_sha256"]):
+            raise ValueError("original body authorization changed during acceptance")
+        _checkpoint(root,"complete",scope=scope,archive_sha256=archive_hash,**authority,
             selected_material=report["selected_material_design"],
             selected_cut=report["selected_cut"],score_j=float(selected["score_j"]),
             history_count=len(rows),zero_weight_count=sum(r[2]==0 for r in actual),
