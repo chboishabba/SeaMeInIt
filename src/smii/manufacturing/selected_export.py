@@ -324,6 +324,41 @@ def selected_assembly_arrays(pattern,physical,*,tolerance_mm):
                 or not np.allclose(extra["storage_rate_w"],cap/dt[:,None]*(np.asarray(temp)-old),
                                    rtol=1e-10,atol=1e-10)):
             raise ValueError("selected thermal predecessor or storage changed")
+    states=[row["result"].get("friction_state") for row in histories]
+    if any(s is not None for s in states):
+        from ..garment.friction_history import TangentialReturn
+        if any(s is None for s in states):
+            raise ValueError("selected friction history incomplete")
+        previous=None
+        for x,s in zip(xyz,states):
+            a=np.asarray(s["frame_axes"])
+            N=np.asarray(s["normal_load_n"])
+            k=np.asarray(s["stiffness_n_per_m"])
+            mu=np.asarray(s["mu"])
+            ids=np.asarray(s["body_face_ids"])
+            if (a.shape!=(n,3,2) or not np.allclose(np.swapaxes(a,1,2)@a,np.eye(2),atol=1e-10,rtol=0)
+                    or any(v.shape!=(n,) for v in (N,k,mu,ids))
+                    or ids.dtype.kind not in "iu" or np.any(ids<0)
+                    or np.any(N<0) or np.any(k<=0) or np.any(mu<0)
+                    or not all(np.isfinite(v).all() for v in (a,N,k,mu))
+                    or not np.isfinite(s["reaction_tolerance_n"]) or s["reaction_tolerance_n"]<=0
+                    or not np.isfinite(s["actual_normal_reaction_n"]).all()
+                    or np.shape(s["actual_normal_reaction_n"])!=(n,)
+                    or np.any(np.abs(s["actual_normal_reaction_n"]-N)>s["reaction_tolerance_n"])):
+                raise ValueError("selected friction frame or reaction changed")
+            if previous is not None:
+                keep=(previous["normal_load_n"]>0)&(N>0)
+                if (not np.array_equal(ids,previous["body_face_ids"])
+                        or not np.array_equal(k,previous["stiffness_n_per_m"])
+                        or not np.array_equal(mu,previous["mu"])
+                        or not np.array_equal(s["plastic_before_m"][keep],previous["plastic_after_m"][keep])):
+                    raise ValueError("selected friction predecessor changed")
+            term=TangentialReturn(s["frame_origin_m"],a,s["plastic_before_m"],k,N,mu)
+            for field,value in term.state(x).items():
+                if np.shape(s[field])!=value.shape or not np.allclose(s[field],value,rtol=1e-10,atol=1e-12):
+                    raise ValueError("selected friction response changed")
+            previous=s
+        extra.update({"friction_"+key:np.stack([s[key] for s in states]) for key in states[0]})
     return {"faces":faces,"face_rest_uv_m":rest,"assembly_to_source":source,
             **extra,
             "seam_node_pairs":pairs,"ideal_weld":np.array(first["ideal_weld"]),
@@ -386,6 +421,7 @@ def write_selected_layout(pattern,report,output_dir,*,tolerance_mm=1e-7):
             "seam_calibration":None if physical is None else physical.get("seam_calibration"),
             "seam_quadrature":None if physical is None else physical.get("seam_quadrature"),
             "incident_guard":False if physical is None else physical.get("incident_guard",False),
+            "friction_scope":None if physical is None else physical.get("friction_scope"),
             "coordinate_system":"Cartesian sheet; SVG y=height-y",
             "sheet_mm":[geometry["width_mm"],geometry["height_mm"]],
             "grain_scope":geometry["grain_scope"],"grain_policy":grain_record,
