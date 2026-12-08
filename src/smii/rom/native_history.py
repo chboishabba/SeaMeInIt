@@ -96,7 +96,8 @@ def read_native_history(path):
 
 
 def aggregate_native_history(path, projector, *, required_fields,
-                             demand_provider, observations_provider, gate,sequence_policy=None):
+                             demand_provider, observations_provider, gate,sequence_policy=None,
+                             registered_transport=None):
     """Recover original ordinals after native legality and original PDA gating.
 
     Demand and gate observations must be supplied independently. The native
@@ -118,6 +119,14 @@ def aggregate_native_history(path, projector, *, required_fields,
             and sequence_policy!="sampler_admitted"):
         raise ValueError("native gaps require explicit sampler-admitted fatigue clock")
     v,f=bundle["neutral_vertices"],bundle["native_faces"]
+    registration=None
+    if registered_transport is not None:
+        from ..meshing.registered_body_transport import RegisteredBodyTransport
+        if not isinstance(registered_transport,RegisteredBodyTransport):
+            raise ValueError("expected explicit registered body transport")
+        registered_transport.validate_native(v,f)
+        v,f=registered_transport.target_vertices,registered_transport.target_faces
+        registration=registered_transport.evidence()
     if (projector.basis.vertices is None
             or not np.array_equal(projector.basis.vertices,v)
             or projector.vertex_count!=len(v)):
@@ -129,6 +138,11 @@ def aggregate_native_history(path, projector, *, required_fields,
     for ordinal,pid,weight,pose,proxy in zip(ids,bundle["pose_id"],bundle["weight"],
             bundle["posed_vertices"],bundle["seam_sensitivity"]):
         key=(int(ordinal),str(pid))
+        if registered_transport is not None:
+            # Preserve the native roster; a failed target pose refuses the
+            # registration, never silently drops a rare movement.
+            pose=registered_transport.pose(pose)
+            proxy=registered_transport.proxy(proxy)
         raw=demand_provider(key,pose.copy(),proxy.copy())
         if set(raw)!=set(fields):
             raise ValueError("demand provider did not supply every required field")
@@ -163,6 +177,6 @@ def aggregate_native_history(path, projector, *, required_fields,
     by_original={int(i):row for i,row in zip(ids,actual)}
     histories={(t.ordinal,t.pose_id):by_original[t.ordinal] for t in terms[fields[0]]}
     return {"aggregation":result,"body_histories":histories,"reference_vertices":v,
-            "reference_faces":f,"native_metadata":bundle["meta"],
+            "reference_faces":f,"native_metadata":bundle["meta"],"registered_body_transport":registration,
             "pda_sequence_scope":"ordered sampler-admitted subsequence; native gaps are not elapsed-time samples",
             "promotion":0}
