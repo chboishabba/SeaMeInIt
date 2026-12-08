@@ -329,6 +329,7 @@ def selected_assembly_arrays(pattern,physical,*,tolerance_mm):
         raise ValueError("selected friction scope and history disagree")
     if any(s is not None for s in states):
         from ..garment.friction_history import TangentialReturn
+        from ..garment.friction_transport import transport_predecessor,verify_crossing,frame_body_reaction
         if any(s is None for s in states):
             raise ValueError("selected friction history incomplete")
         previous=None
@@ -349,12 +350,15 @@ def selected_assembly_arrays(pattern,physical,*,tolerance_mm):
                     or np.shape(s["actual_normal_reaction_n"])!=(n,)
                     or np.any(np.abs(s["actual_normal_reaction_n"]-N)>s["reaction_tolerance_n"])):
                 raise ValueError("selected friction frame or reaction changed")
+            result=row["result"]
+            body=result["friction_body_xyz_m"]
+            bf=result["friction_body_faces"]
             if previous is not None:
                 keep=(previous["normal_load_n"]>0)&(N>0)
-                if (not np.array_equal(ids,previous["body_face_ids"])
-                        or not np.array_equal(k,previous["stiffness_n_per_m"])
+                expected=transport_predecessor(body,bf,ids,previous,N,s["plastic_before_m"])
+                if (not np.array_equal(k,previous["stiffness_n_per_m"])
                         or not np.array_equal(mu,previous["mu"])
-                        or not np.array_equal(s["plastic_before_m"][keep],previous["plastic_after_m"][keep])):
+                        or not np.allclose(s["plastic_before_m"][keep],expected[keep],rtol=0,atol=1e-12)):
                     raise ValueError("selected friction predecessor changed")
             result=row["result"]
             terms=result["friction_terms"]
@@ -368,7 +372,13 @@ def selected_assembly_arrays(pattern,physical,*,tolerance_mm):
             for field,value in term.state(x).items():
                 if np.shape(s[field])!=value.shape or not np.allclose(s[field],value,rtol=1e-10,atol=1e-12):
                     raise ValueError("selected friction response changed")
+            verify_crossing(body,bf,ids,previous,s)
+            body_force=frame_body_reaction(body,bf,ids,x,term)
+            if not np.allclose(s["body_tangential_reaction_n"],body_force,rtol=0,atol=1e-12):
+                raise ValueError("selected friction body work adjoint changed")
             previous=s
+        extra["friction_body_xyz_m"]=np.stack([row["result"]["friction_body_xyz_m"] for row in histories])
+        extra["friction_body_faces"]=bf
         extra.update({"friction_"+key:np.stack([s[key] for s in states]) for key in states[0]})
     return {"faces":faces,"face_rest_uv_m":rest,"assembly_to_source":source,
             **extra,
