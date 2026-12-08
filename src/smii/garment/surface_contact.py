@@ -236,3 +236,56 @@ def swept_pair_clearance(a0,a1,b0,b1,*,clearance_m,max_depth=12):
             return False
         return recurse(a,mid_a,b,mid_b,depth-1) and recurse(mid_a,c,mid_b,d,depth-1)
     return recurse(a0,a1,b0,b1,max_depth)
+
+
+def swept_mesh_clearance(cloth_start,cloth_end,cloth_faces,body_start,body_end,body_faces,
+                         *,clearance_m,max_pairs=100000,max_depth=12,self_contact=True):
+    """Whole-domain swept sphere broad phase followed by retained-axis checks.
+
+    The convex hull of six endpoint corners encloses every point of a
+    linearly moving triangle. Its enclosing sphere is a conservative
+    broad phase. Only near pairs require the adaptive narrow phase.
+    No assumption that independently sampled poses define a physical
+    interpolated trajectory; the caller explicitly declares this segment.
+    """
+    from scipy.spatial import cKDTree
+    if (not np.isfinite(clearance_m) or clearance_m<=0
+            or type(max_pairs) is not int or max_pairs<1
+            or type(max_depth) is not int or not 0<=max_depth<=20):
+        raise ValueError("invalid swept mesh budget")
+    cf=np.asarray(cloth_faces)
+    a0,a1=triangles(cloth_start,cf),triangles(cloth_end,cf)
+    b0,b1=triangles(body_start,body_faces),triangles(body_end,body_faces)
+    def envelope(t0,t1):
+        corners=np.concatenate((t0,t1),axis=1)
+        c=corners.mean(axis=1)
+        r=np.linalg.norm(corners-c[:,None],axis=2).max(axis=1)
+        if not np.isfinite(c).all() or not np.isfinite(r).all():
+            raise ValueError("nonfinite swept envelope")
+        return c,r
+    ca,ra=envelope(a0,a1)
+    cb,rb=envelope(b0,b1)
+    checked=0
+    def check(c,d,r,s,p0,p1,q0,q1,kind):
+        nonlocal checked
+        tree=cKDTree(d)
+        for i,x in enumerate(c):
+            radius=r[i]+float(s.max())+clearance_m
+            for j in sorted(tree.query_ball_point(x,np.nextafter(radius,np.inf))):
+                if kind=="self" and (j>=i or set(cf[i])&set(cf[j])):
+                    continue
+                lower=np.linalg.norm(x-d[j])-r[i]-s[j]
+                if lower>clearance_m+1e-12*max(1.,r[i]+s[j]):
+                    continue
+                checked+=1
+                if checked>max_pairs:
+                    return ("budget",kind,i,j)
+                if not swept_pair_clearance(p0[i],p1[i],q0[j],q1[j],
+                                            clearance_m=clearance_m,max_depth=max_depth):
+                    return ("unresolved_or_collision",kind,i,j)
+        return None
+    refusal=check(ca,cb,ra,rb,a0,a1,b0,b1,"body")
+    if refusal is None and self_contact:
+        refusal=check(ca,ca,ra,ra,a0,a1,a0,a1,"self")
+    return {"clear":refusal is None,"checked_pairs":checked,"refusal":refusal,
+            "promotion":0}
