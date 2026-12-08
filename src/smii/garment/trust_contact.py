@@ -179,6 +179,8 @@ class MovingSurfaceContact:
         self.numerical_slack_m=float(numerical_slack_m)
         self.self_contact=bool(self_contact)
         self.incident_guard=bool(incident_guard)
+        if self.incident_guard and not self.self_contact:
+            raise ValueError("incident guard requires self contact")
         self.seam_node_pairs=None if seam_node_pairs is None else np.array(seam_node_pairs,copy=True)
         self.node_count=len(cloth_xyz)
         self.adjacency=seam_quotient(self.node_count,self.faces,self.seam_node_pairs)
