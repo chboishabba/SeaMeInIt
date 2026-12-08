@@ -66,8 +66,8 @@ def authorize_native_body(native,body_path,receipt_path,registered_transport=Non
     v,f=native["neutral_vertices"],native["native_faces"]
     registration=None
     if registered_transport is not None:
-        from smii.meshing.registered_body_transport import RegisteredBodyTransport
-        if not isinstance(registered_transport,RegisteredBodyTransport):
+        from smii.meshing.registered_body_transport import RegisteredBodyTransport, RegisteredBodyAtlas
+        if not isinstance(registered_transport,(RegisteredBodyTransport,RegisteredBodyAtlas)):
             raise ValueError("expected explicit registered body transport")
         registered_transport.validate_native(v,f)
         v,f=registered_transport.target_vertices,registered_transport.target_faces
