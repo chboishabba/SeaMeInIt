@@ -1402,9 +1402,9 @@ def main(argv: Sequence[str] | None = None) -> None:
         from smii.rom.native_history import write_native_history
         write_native_history(args.out_native_history,neutral_vertices,backend.native_faces(),
             sampled_fields,rejected_native,total_samples=len(enriched_samples),
-            provenance={"body_path":str(body_path),"body_hash":body_hash,
+            provenance={"body_path":str(body_path),"body_hash":_sha256_array(vertices),
                 "params_path":str(params_path),"params_hash":_sha256_path(params_path),
-                "fd_step":args.fd_step,"weights_hash":weights_hash})
+                "fd_step":args.fd_step,"weights_hash":_sha256_path(weights_path)})
 
     source_vertex_count = len(costs)
     target_to_source_mapping: np.ndarray | None = None
