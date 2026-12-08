@@ -48,6 +48,7 @@ def authorize_native_body(native,body_path,receipt_path):
     from smii.meshing.body_carrier_v2_io import load_body_carrier_receipt_v2
     from smii.meshing.body_carrier_v2_builder import can_consume_body_receipt_v2
     from smii.meshing.body_carrier_v2_policy import decide_body_authorization
+    receipt_digest=_file_hash(receipt_path)
     receipt=load_body_carrier_receipt_v2(receipt_path)
     decision,blockers=decide_body_authorization(
         trust_level=receipt.trust_level,severity=receipt.severity,
@@ -66,9 +67,9 @@ def authorize_native_body(native,body_path,receipt_path):
             or not np.array_equal(vertices,native["neutral_vertices"])
             or not np.array_equal(faces,native["native_faces"])):
         raise ValueError("native neutral differs from authorized body; registered material transport required")
-    if _file_hash(body_path)!=digest:
-        raise ValueError("authorized body changed during readback")
-    return {"authorized_body_sha256":digest,"body_receipt_sha256":_file_hash(receipt_path),
+    if _file_hash(body_path)!=digest or _file_hash(receipt_path)!=receipt_digest:
+        raise ValueError("authorized body or receipt changed during readback")
+    return {"authorized_body_sha256":digest,"body_receipt_sha256":receipt_digest,
             "body_authorization":"original promoted final-export body, exact native ordered geometry"}
 
 
@@ -123,6 +124,9 @@ def _worker(case_path,root):
         actual=[(r["ordinal"],r["pose_id"],float(r["weight"])) for r in rows]
         if actual!=expected or not rows or any(not r["result"]["converged"] for r in rows):
             raise ValueError("selected history roster or original equilibrium not admitted")
+        if authority and (_file_hash(body_path)!=authority["authorized_body_sha256"]
+                          or _file_hash(receipt_path)!=authority["body_receipt_sha256"]):
+            raise ValueError("original body authorization changed during acceptance")
         phase="selected_export"
         _checkpoint(root,phase,scope=scope,archive_sha256=archive_hash,
                     selected_material=report["selected_material_design"],
