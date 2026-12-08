@@ -98,11 +98,21 @@ class TangentialReturn:
         e=min(r,cap/k)
         return float(.5*k*e*e+cap*(r-e))
 
-    def mechanical_metric(self):
-        # PSD upper metric k P_t; exact in stick, majorizer in slip.
-        blocks=[sparse.csr_matrix(k*(a@a.T)) for k,a in zip(self.stiffness,self.axes)]
-        for i,N in enumerate(self.normal_load):
-            if N==0: blocks[i]=sparse.csr_matrix((3,3))
+    def tangent_metric(self,xyz):
+        """PSD Hessian of reduced incremental potential away from yield."""
+        d=self.local(xyz)-self.anchor
+        blocks=[]
+        for a,k,N,mu,v in zip(self.axes,self.stiffness,self.normal_load,self.mu,d):
+            r=np.linalg.norm(v)
+            cap=mu*N
+            if cap==0:
+                H=np.zeros((2,2))
+            elif r<=cap/k:
+                H=k*np.eye(2)
+            else:
+                u=v/r
+                H=cap/r*(np.eye(2)-np.outer(u,u))
+            blocks.append(sparse.csr_matrix(a@H@a.T))
         return sparse.block_diag(blocks,format='csc')
 
     def verify_reactions(self,xyz,cage,balance,face_ids,*,tolerance_n):
