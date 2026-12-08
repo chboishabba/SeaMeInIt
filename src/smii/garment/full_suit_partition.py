@@ -353,12 +353,14 @@ class FullSuitPartitioner:
         bound=bind_rom_histories(aggregation,projector,source_histories,
                                  required_fields,len(vertices),source_carrier_sha256=carrier_digest(vertices,faces))
         generated=False
+        backend_comparison=None
         if cuts is None:
             from .cut_domain import geometry_cut_family,incidence
             from .history_physics import demand_upper
             if cut_generation is None:
                 raise ValueError("generated cuts require explicit risk and search policy")
             cfg=dict(cut_generation)
+            bt369=cfg.pop("bt369",None)
             field=cfg.pop("risk_field")
             risk_scale=float(cfg.pop("risk_scale"))
             length_scale=float(cfg.pop("length_scale"))
@@ -370,9 +372,14 @@ class FullSuitPartitioner:
                    for e,rows in incidence(faces).items() if len(rows)==2}
             forbidden_edges=tuple(forbidden_edges)
             cuts=geometry_cut_family(vertices,faces,costs,forbidden_edges,**cfg)
+            if bt369 is not None:
+                from .bt369_cut_comparison import merge_bt369_candidates
+                cuts,backend_comparison=merge_bt369_candidates(vertices,faces,cuts,forbidden_edges,**dict(bt369))
+                # A backend comparison needs measured scores, not incumbent-pruned unknown scores.
+                prune_outer_score=False
             generated=True
             if not cuts:
-                return None,{"promotion":0,"blocker":"no_generated_disk_candidate"}
+                return None,{"promotion":0,"blocker":"no_generated_disk_candidate","cut_backend_comparison":backend_comparison}
         elif cut_generation is not None:
             raise ValueError("choose supplied cuts or generated whole-domain family")
         seam_line=(solver_policy or {}).get("seam_line_law")
@@ -449,7 +456,11 @@ class FullSuitPartitioner:
             max_relative_seam_mismatch=max_relative_seam_mismatch,
             response_admissible=None,process_evaluate=process_evaluate,
             assembled_evaluate=evaluate,prune_outer_score=prune_outer_score)
+        if backend_comparison is not None:
+            from .bt369_cut_comparison import score_backend_families
+            backend_comparison=score_backend_families(backend_comparison,report["joint_comparisons"])
         return pattern,{**report,"history_gate_supplied":True,"geometry_generated_cuts":generated,
+            "cut_backend_comparison":backend_comparison,
             "source_carrier_sha256":carrier_digest(vertices,faces),
             "basis_matrix_sha256":aggregation.basis_matrix_sha256,
             "admitted_history_demand":tuple({"ordinal":r.ordinal,"pose_id":r.pose_id,
