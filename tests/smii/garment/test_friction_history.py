@@ -72,6 +72,17 @@ def test_actual_history_reaction_and_opening():
     assert states[2]['stored_j'].sum()==0 and states[3]['dissipated_j'].sum()==0
     bad={**policy,'friction_history':{**policy['friction_history'],'steps':[(steps[0][0],np.full(3,1.1)),*steps[1:]]}}
     assert evaluate(bad) is None
+    coupled={**policy,'friction_history':{**policy['friction_history'],
+        'normal_load_mode':'coupled','steps':[(key,np.zeros(3)) for key,_ in steps]}}
+    recovered=evaluate(coupled)
+    assert recovered is not None
+    for a,row in zip(states,recovered['histories']):
+        other=row['result']['friction_state']
+        np.testing.assert_allclose(other['force_n'],a['force_n'],atol=1e-8)
+        np.testing.assert_allclose(other['plastic_after_m'],a['plastic_after_m'],atol=1e-8)
+        assert other['reaction_iterations']==(2 if np.any(a['normal_load_n']) else 1)
+    assert evaluate({**coupled,'friction_history':{**coupled['friction_history'],
+                    'max_reaction_iterations':1}}) is None
 
 
 def test_public_friction_export(tmp_path):
@@ -90,18 +101,19 @@ def test_public_friction_export(tmp_path):
     c['boundary_conditions']=bc
     c['solver_policy'].update(friction_history=dict(body_face_ids=[0]*4,
         stiffness_n_per_m=[100.]*4,mu=[.05]*4,reaction_tolerance_n=1e-6,
-        steps=[((0,'same'),[1.]*4),((3,'same'),[1.]*4)]))
+        normal_load_mode='coupled',steps=[((0,'same'),[0.]*4),((3,'same'),[0.]*4)]))
     pattern,report=FullSuitPartitioner().partition_from_native_history(**c)
     assert pattern is not None
     out=export_selected_pattern(pattern,report,tmp_path/'friction')
     manifest=json.loads(out['manifest'].read_text())
-    assert 'return map' in manifest['friction_scope']
+    assert 'coupled normal load' in manifest['friction_scope']
     with np.load(out['assembly'],allow_pickle=False) as a:
         np.testing.assert_array_equal(a['ordinal'],[0,3])
         np.testing.assert_array_equal(a['weight'],[1.,0.])
         np.testing.assert_array_equal(a['friction_plastic_after_m'][0],a['friction_plastic_before_m'][1])
         np.testing.assert_allclose(a['friction_actual_normal_reaction_n'],1.,atol=1e-6)
         assert a['friction_dissipated_j'][1].sum()>0
+        np.testing.assert_array_equal(a['friction_reaction_iterations'],[2,2])
     bad=deepcopy(report['evaluation']['assembled_physics'])
     bad['histories'][1]['result']['friction_state']['plastic_before_m'][0,0]+=.1
     with pytest.raises(ValueError,match='friction predecessor'):
