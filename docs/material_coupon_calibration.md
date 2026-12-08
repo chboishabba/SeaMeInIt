@@ -231,8 +231,36 @@ diag(C/dt); capacity is fixed material storage, not inferred from
 conductivity. Existing imposed thermal anchors remain required. The final
 mechanical/thermal residual is checked at the same geometry and temperature.
 Export reopens durations, capacities, temperatures, storage and actual
-assembled loads. Finite initializer is explicitly refused when consistent
-seam or thermal storage is requested until the corresponding factors are
-included. No time-discretization accuracy, continuous peak bound, heat
+assembled loads. The finite initializer now includes the consistent seam Gauss factors
+and backward-Euler storage unary factors in its numerical surrogate.
+Its exact finite optimum is not a global optimum of the physical design;
+the actual coupled solve and swept readmission remain controlling. No time-discretization accuracy, continuous peak bound, heat
 capacity calibration, convection, body-contact thermal transfer or
 thermophysiology claim.
+
+
+## Incident contact and difficult allowances
+
+Enable surface_policy["incident_guard"] = True with backend="trust" and
+self_contact enabled to check shared-vertex and shared-edge face pairs
+(including actual sewn split-node addresses). The moving separating plane
+has strictly separated nonshared corners and only nonnegative signed
+gaps at distinct sewn endpoints. Bounded Bernstein tests control each
+linear sweep. Current plane normals give equal/opposite zero-gap cage
+reactions at distinct sewn endpoint pairs; no artificial row at a true
+shared node. This is conservative zero-thickness contact, not a complete
+finite-thickness, exact-real CCD or stick/slip law. Infeasible witness
+search and budget exhaustion refuse; a guard refusal need not be an
+actual collision. The finite initializer carries current sparse cage
+rows, then independently checks swept readmission before use. If declared
+trajectory segments are supplied, their sweep may not weaken this guard.
+
+Strict allowance construction retains base, strips and bevel corner
+wedges. If the union has valid single-disk topology but floating coverage
+fails, a bounded outward expansion may restore strict covers of every
+original part. coverage_padding_mm defaults to 1e-8 mm and is capped at
+1e-4 mm; zero disables expansion. Invalid/multiple/holed unions are still
+refused, no largest-component selection or discarded sliver. The actual
+expanded contour participates in nesting and export; per-chart padding
+is retained in the manifest. This is a numerical construction allowance,
+not a claim of cutter accuracy or a substitute for process tolerances.
