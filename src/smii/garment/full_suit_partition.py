@@ -339,7 +339,7 @@ class FullSuitPartitioner:
             source_histories, required_fields, cuts, forbidden_edges, designs, *,
             history_gate, seam_weight_j_per_m, max_relative_seam_mismatch,
             process_evaluate, conductance_for_design, solver_policy=None, cut_generation=None, manufacturing_policy=None,
-            trajectory_segments=(),sweep_policy=None,split_load_policy=None,prune_outer_score=True,calibrated_materials=None):
+            trajectory_segments=(),sweep_policy=None,split_load_policy=None,prune_outer_score=True,calibrated_materials=None,calibrated_sheets=None):
         """Use admitted original ROM identities and coupled physics before selection.
 
         The source history producer supplies explicitly source-addressed cloth
@@ -375,22 +375,32 @@ class FullSuitPartitioner:
                 return None,{"promotion":0,"blocker":"no_generated_disk_candidate"}
         elif cut_generation is not None:
             raise ValueError("choose supplied cuts or generated whole-domain family")
-        if calibrated_materials is not None:
-            from .material_calibration import CalibratedMembrane
-            materials=dict(calibrated_materials)
+        if calibrated_materials is not None or calibrated_sheets is not None:
+            from .material_calibration import CalibratedMembrane,CalibratedSheet
+            materials=None if calibrated_materials is None else dict(calibrated_materials)
+            sheets=None if calibrated_sheets is None else dict(calibrated_sheets)
             designs=tuple(designs)
-            if (set(materials)!={d[0] for d in designs}
-                    or not all(isinstance(m,CalibratedMembrane) for m in materials.values())):
-                raise ValueError("measured material roster must cover actual design candidates")
+            names={d[0] for d in designs}
+            for roster,kind in ((materials,CalibratedMembrane),(sheets,CalibratedSheet)):
+                if roster is not None and (set(roster)!=names
+                        or not all(isinstance(m,kind) for m in roster.values())):
+                    raise ValueError("measured material roster must cover actual design candidates")
+            if materials is not None and sheets is not None:
+                if any(materials[n].evidence["material_lot"]!=sheets[n].evidence["material_lot"] for n in names):
+                    raise ValueError("mechanical and thermal coupons have different material lots")
             previous_process=process_evaluate
             def process_evaluate(name,domain,result):
-                material=materials[name]
-                if not material.check_selected(result):
+                material=None if materials is None else materials[name]
+                sheet=None if sheets is None else sheets[name]
+                if ((material is not None and not material.check_selected(result))
+                        or (sheet is not None and not sheet.check_selected(result))):
                     return None
                 evidence=previous_process(name,domain,result)
                 if evidence is None:
                     return None
-                return {**evidence,"material_calibration":deepcopy(material.evidence)}
+                return {**evidence,
+                        "material_calibration":None if material is None else deepcopy(material.evidence),
+                        "thermal_calibration":None if sheet is None else deepcopy(sheet.evidence)}
         if manufacturing_policy is not None:
             from ..manufacturing.cut_realization import compile_cut_realization
             mp=dict(manufacturing_policy)
