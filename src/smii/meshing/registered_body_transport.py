@@ -250,3 +250,86 @@ class RegisteredBodyAtlas:
                 "shared_address_weight_tolerance":1e-12,
                 "target_stretch_bounds":[self.min_stretch,self.max_stretch],
                 "patches":[p.evidence() for _,_,p in self.patches],"promotion":0}
+
+
+@dataclass(frozen=True)
+class OrderedBodyTransport:
+    """Same actual ordered material incidence, different observed morphology.
+
+    For each material vertex retain one deterministic native incident face
+    and its local residual. This is the explicit same-topology case of the
+    moving-anchor model, not a correspondence inferred from vertex counts.
+    The two P1 surfaces share faces, so nodal distance bounds the whole face.
+    """
+    native_vertices: np.ndarray
+    native_faces: np.ndarray
+    target_vertices: np.ndarray
+    target_faces: np.ndarray
+    anchors: BodyClothMap
+    provenance: str
+    max_offset_m: float
+    max_pose_offset_m: float
+    min_stretch: float
+    max_stretch: float
+
+    @classmethod
+    def bind(cls,native_vertices,faces,target_vertices,*,provenance,
+             max_offset_m,max_pose_offset_m,min_stretch,max_stretch):
+        v=np.array(native_vertices,dtype=float,copy=True)
+        x=np.array(target_vertices,dtype=float,copy=True)
+        f=np.array(faces,copy=True)
+        t=triangles(v,f)
+        if (x.shape!=v.shape or not np.isfinite(x).all() or not frame(t)[-1].all()
+                or not isinstance(provenance,str) or not provenance.strip()
+                or not np.isfinite([max_offset_m,max_pose_offset_m,min_stretch,max_stretch]).all()
+                or min(max_offset_m,max_pose_offset_m)<0 or not 0<min_stretch<=1<=max_stretch
+                or np.max(np.linalg.norm(x-v,axis=1))>max_offset_m):
+            raise ValueError("invalid ordered body registration")
+        stretch=deformation_stretches(v,x,f)
+        if np.min(stretch)<min_stretch or np.max(stretch)>max_stretch:
+            raise ValueError("ordered reference stretch outside bounds")
+        ids=np.full(len(v),-1,dtype=int)
+        corners=np.full(len(v),-1,dtype=int)
+        for i,face in enumerate(f):
+            for j,node in enumerate(face):
+                if ids[node]<0:
+                    ids[node]=i
+                    corners[node]=j
+        if np.any(ids<0):
+            raise ValueError("ordered body has unaddressed vertex")
+        w=np.eye(3)[corners]
+        e,h,n,area,_=frame(t[ids])
+        R=np.stack((e,h,n/area[:,None]),axis=2)
+        r=np.linalg.solve(R,(x-v)[...,None])[...,0]
+        anchors=BodyClothMap.bind(v,f,x,ids,w,r,tolerance_m=1e-9)
+        for z in (v,x,f):
+            z.setflags(write=False)
+        result=cls(v,f,x,f,anchors,provenance,float(max_offset_m),
+                   float(max_pose_offset_m),float(min_stretch),float(max_stretch))
+        if not np.allclose(result.pose(v),x,rtol=0,atol=1e-9):
+            raise ValueError("ordered body reference readback refused")
+        return result
+
+    def validate_native(self,vertices,faces):
+        if not np.array_equal(vertices,self.native_vertices) or not np.array_equal(faces,self.native_faces):
+            raise ValueError("ordered material source changed")
+
+    def pose(self,posed):
+        y=self.anchors.geometry(posed)
+        stretch=deformation_stretches(self.target_vertices,y,self.target_faces)
+        if (np.min(stretch)<self.min_stretch or np.max(stretch)>self.max_stretch
+                or np.max(np.linalg.norm(y-posed,axis=1))>self.max_pose_offset_m):
+            raise ValueError("ordered body pose outside declared envelope")
+        return y
+
+    def proxy(self,values):
+        return self.anchors.scalar(values)
+
+    def evidence(self):
+        from ..garment.history_physics import carrier_digest
+        return {"scope":"declared ordered material incidence and moving residual",
+                "provenance":self.provenance,
+                "native_carrier_sha256":carrier_digest(self.native_vertices,self.native_faces),
+                "target_carrier_sha256":carrier_digest(self.target_vertices,self.target_faces),
+                "max_reference_offset_m":self.max_offset_m,"max_pose_offset_m":self.max_pose_offset_m,
+                "target_stretch_bounds":[self.min_stretch,self.max_stretch],"promotion":0}
