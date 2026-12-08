@@ -230,6 +230,35 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
                       trajectory_segments=(),sweep_policy=None,split_load_policy=None):
     """Evaluate every admitted history before weighting the actual solved energy."""
     policy=dict(solver_policy or {})
+    friction_history=policy.pop("friction_history",None)
+    friction_steps=None
+    if "tangential_return" in policy:
+        raise ValueError("tangential state belongs to actual movement history")
+    if friction_history is not None:
+        cfg=dict(friction_history)
+        count=len(bound[0].xyz_m)
+        face_ids=np.array(cfg.pop("body_face_ids"),copy=True)
+        stiffness=np.array(cfg.pop("stiffness_n_per_m"),dtype=float,copy=True)
+        mu=np.array(cfg.pop("mu"),dtype=float,copy=True)
+        reaction_tol=float(cfg.pop("reaction_tolerance_n"))
+        friction_steps=tuple((tuple(key),np.array(load,dtype=float,copy=True))
+                             for key,load in cfg.pop("steps"))
+        if (cfg or not policy.get("surface_policy") or
+                face_ids.shape!=(count,) or face_ids.dtype.kind not in "iu" or np.any(face_ids<0)
+                or stiffness.shape!=(count,) or mu.shape!=(count,)
+                or not np.isfinite(stiffness).all() or not np.isfinite(mu).all()
+                or np.any(stiffness<=0) or np.any(mu<0)
+                or not np.isfinite(reaction_tol) or reaction_tol<=0
+                or [key for key,_ in friction_steps]!=[(r.ordinal,r.pose_id) for r in bound]
+                or any(load.shape!=(count,) or not np.isfinite(load).all() or np.any(load<0)
+                       for _,load in friction_steps)
+                or any("body_surface" not in r.source or "lagged_friction" in r.source for r in bound)):
+            raise ValueError("invalid explicit friction history or incompatible lagged law")
+        body0,bf0=bound[0].source["body_surface"]
+        if np.any(face_ids>=len(bf0)) or any(
+                not np.array_equal(r.source["body_surface"][1],bf0)
+                or np.shape(r.source["body_surface"][0])!=np.shape(body0) for r in bound):
+            raise ValueError("friction body material incidence changed")
     thermal_history=policy.pop("thermal_history",None)
     if "thermal_step" in policy or set(policy.get("thermal_solver_policy") or {}) & {"capacity_j_per_k","previous_temperature_k","dt_s","consistent_seam"}:
         raise ValueError("thermal history state belongs to the original movement roster")
@@ -292,6 +321,7 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
                 or np.any(conductivity<=0)):
             raise ValueError("invalid design-specific sheet conductance")
         reports=[]
+        previous_friction=None
         if thermal_steps is not None:
             previous_temperature=initial[order].copy()
             assembly_capacity=transfer.distribute(capacity)
@@ -322,15 +352,34 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
             step=None if thermal_steps is None else {"capacity_j_per_k":assembly_capacity,
                 "previous_temperature_k":previous_temperature,"dt_s":thermal_steps[step_index][1]}
             try:
+                tangential=None
+                if friction_steps is not None:
+                    from .friction_history import TangentialReturn
+                    body,bf=src["body_surface"]
+                    tangential=TangentialReturn.bind(body,bf,face_ids[order],row.xyz_m[order],
+                        transfer.distribute(stiffness),transfer.distribute(friction_steps[step_index][1]),
+                        mu[order],previous_friction)
                 result=solve_coupled_cut(domain,uv,row.xyz_m[order],laws,conductivity,
                     applied,src["free_mask"][order],fixed,heat,separator,
-                    thermal_step=step,
+                    thermal_step=step,tangential_return=tangential,
                     lower_bound_m=None if lower is None else lower[order],
                     body_surface=src.get("body_surface"),lagged_friction=friction,**policy)
             except (ValueError,np.linalg.LinAlgError):
                 return None
             if not result["converged"]:
                 return None
+            if tangential is not None:
+                try:
+                    balance=result["mechanical"]["balance"]
+                    actual=tangential.verify_reactions(result["xyz_m"],result["surface_cage"],balance,
+                        face_ids[order],tolerance_n=reaction_tol)
+                    previous_friction=tangential.state(result["xyz_m"])
+                    previous_friction["body_face_ids"]=face_ids[order].copy()
+                    previous_friction["actual_normal_reaction_n"]=actual
+                    previous_friction["reaction_tolerance_n"]=reaction_tol
+                    result["friction_state"]=previous_friction
+                except ValueError:
+                    return None
             if seam_line is not None and not seam_line.admits(result["xyz_m"],result["thermal"]["temperature_k"],assembly["seam_node_pairs"]):
                 return None
             # Reopen consumer geometry in original source order, but retain
@@ -383,6 +432,7 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
                 "seam_calibration":None if seam_line is None else deepcopy(seam_line.evidence),
                 "seam_quadrature":policy.get("seam_quadrature","lumped") if seam_line is not None else None,
                 "incident_guard":bool((policy.get("surface_policy") or {}).get("incident_guard",False)),
+                "friction_scope":None if friction_steps is None else "fixed body-face rate-independent return map, prescribed normal load checked against cage",
                 "history_energy_j":tuple(energy),"history_dissipation_j":tuple(dissipated),"histories":tuple(reports),"promotion":0}
     return evaluate
 
