@@ -153,9 +153,18 @@ def assembly_source_order(domain, assembly, n):
     return np.array([lookup[v] for v in range(n)],dtype=int)
 
 
-def history_evaluator(bound, history_gate, conductance_for_design, solver_policy=None):
+def history_evaluator(bound, history_gate, conductance_for_design, solver_policy=None, *,
+                      trajectory_segments=(),sweep_policy=None):
     """Evaluate every admitted history before weighting the actual solved energy."""
     policy=dict(solver_policy or {})
+    segments=tuple((tuple(a),tuple(b)) for a,b in trajectory_segments)
+    roster={(row.ordinal,row.pose_id):row for row in bound}
+    if (segments and sweep_policy is None) or (sweep_policy is not None and not segments):
+        raise ValueError("declare both trajectory segments and swept clearance policy")
+    if any(a not in roster or b not in roster or a==b for a,b in segments):
+        raise ValueError("trajectory must use actual distinct admitted history identities")
+    if segments and any("body_surface" not in roster[key].source for pair in segments for key in pair):
+        raise ValueError("swept trajectory requires actual body surfaces")
     if "lower_bound_m" in policy or "body_surface" in policy or "shell_reference_xyz" in policy:
         raise ValueError("contact and reference geometry belong to source history/candidate")
 
@@ -212,7 +221,23 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
             energy.append(e)
             reports.append({"ordinal":row.ordinal,"pose_id":row.pose_id,
                             "weight":row.weight,"result":result})
+        swept=[]
+        if segments:
+            from .surface_contact import swept_mesh_clearance
+            solved={(r["ordinal"],r["pose_id"]):r["result"] for r in reports}
+            for a,b in segments:
+                x0,x1=solved[a],solved[b]
+                body0,bf0=roster[a].source["body_surface"]
+                body1,bf1=roster[b].source["body_surface"]
+                if not np.array_equal(bf0,bf1):
+                    raise ValueError("swept body incidence changed")
+                report=swept_mesh_clearance(x0["xyz_m"],x1["xyz_m"],assembly["faces"],
+                    body0,body1,bf0,**dict(sweep_policy))
+                if not report["clear"]:
+                    return None
+                swept.append((a,b,report))
         return {"objective_j":float(np.asarray(weights)@energy),
+                "swept_trajectory":tuple(swept),
                 "history_energy_j":tuple(energy),"histories":tuple(reports),"promotion":0}
     return evaluate
 
