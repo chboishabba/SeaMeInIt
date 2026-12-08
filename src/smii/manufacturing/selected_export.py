@@ -450,6 +450,7 @@ def write_selected_layout(pattern,report,output_dir,*,tolerance_mm=1e-7):
             "seam_quadrature":None if physical is None else physical.get("seam_quadrature"),
             "incident_guard":False if physical is None else physical.get("incident_guard",False),
             "friction_scope":None if physical is None else physical.get("friction_scope"),
+            "cut_backend_comparison":report.get("cut_backend_comparison"),
             "coordinate_system":"Cartesian sheet; SVG y=height-y",
             "sheet_mm":[geometry["width_mm"],geometry["height_mm"]],
             "grain_scope":geometry["grain_scope"],"grain_policy":grain_record,
