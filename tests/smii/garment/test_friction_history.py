@@ -114,7 +114,13 @@ def test_public_friction_export(tmp_path):
         np.testing.assert_allclose(a['friction_actual_normal_reaction_n'],1.,atol=1e-6)
         assert a['friction_dissipated_j'][1].sum()>0
         np.testing.assert_array_equal(a['friction_reaction_iterations'],[2,2])
+        np.testing.assert_allclose(a['friction_body_tangential_reaction_n'].sum(axis=1)+a['friction_force_n'].sum(axis=1),0.,atol=1e-12)
+        np.testing.assert_allclose(np.cross(a['friction_body_xyz_m'],a['friction_body_tangential_reaction_n']).sum(axis=1)+np.cross(a['xyz_m'],a['friction_force_n']).sum(axis=1),0.,atol=1e-12)
     bad=deepcopy(report['evaluation']['assembled_physics'])
     bad['histories'][1]['result']['friction_state']['plastic_before_m'][0,0]+=.1
     with pytest.raises(ValueError,match='friction predecessor'):
+        selected_assembly_arrays(pattern,bad,tolerance_mm=1e-7)
+    bad=deepcopy(report['evaluation']['assembled_physics'])
+    bad['histories'][1]['result']['friction_state']['body_tangential_reaction_n'][0,0]+=.1
+    with pytest.raises(ValueError,match='body work adjoint'):
         selected_assembly_arrays(pattern,bad,tolerance_mm=1e-7)
