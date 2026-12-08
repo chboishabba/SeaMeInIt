@@ -23,16 +23,18 @@ class RegisteredBodyTransport:
     overlay: object
     provenance: str
     max_offset_m: float
+    max_pose_offset_m: float
     min_stretch: float
     max_stretch: float
 
     @classmethod
     def bind(cls,native_vertices,native_faces,target_vertices,target_faces,
              native_uv,target_uv,*,chart_id,provenance,max_offset_m,
-             min_stretch,max_stretch,max_nodes=100000,max_pairs=1000000):
+             min_stretch,max_stretch,max_pose_offset_m=None,max_nodes=100000,max_pairs=1000000):
+        max_pose_offset_m=max_offset_m if max_pose_offset_m is None else max_pose_offset_m
         if (not isinstance(provenance,str) or not provenance.strip()
-                or not np.isfinite([max_offset_m,min_stretch,max_stretch]).all()
-                or max_offset_m<0 or not 0<min_stretch<=1<=max_stretch):
+                or not np.isfinite([max_offset_m,max_pose_offset_m,min_stretch,max_stretch]).all()
+                or min(max_offset_m,max_pose_offset_m)<0 or not 0<min_stretch<=1<=max_stretch):
             raise ValueError("explicit registered body bounds and provenance required")
         v=np.array(native_vertices,dtype=float,copy=True)
         f=np.array(native_faces,copy=True)
@@ -45,6 +47,12 @@ class RegisteredBodyTransport:
             max_nodes=max_nodes,max_pairs=max_pairs,backend="sparse")
         if len(v)!=len(overlay.source_uv) or len(x)!=len(overlay.target_uv):
             raise ValueError("registration chart carrier mismatch")
+        from ..garment.cut_domain import materialize_cut_domain
+        from ..garment.joint_metric import planar_embedding
+        for geom,faces,coords in ((v,f,overlay.source_uv),(x,g,overlay.target_uv)):
+            domain=materialize_cut_domain(geom,faces,[])
+            if len(domain.charts)!=1 or not planar_embedding(domain.charts[0],coords[domain.charts[0].source_vertex_ids]):
+                raise ValueError("registered chart is not a strict embedded disk")
         # Exact-in-model material addresses from the declared chart, never
         # closest points in 3D. Shared-edge ties use the lowest face ID.
         uv=overlay.source_uv[f]
@@ -79,7 +87,7 @@ class RegisteredBodyTransport:
                 raise ValueError("registered whole-chart reference offset exceeds bound")
         for z in (v,f,x,g):
             z.setflags(write=False)
-        return cls(v,f,x,g,anchors,overlay,provenance,float(max_offset_m),
+        return cls(v,f,x,g,anchors,overlay,provenance,float(max_offset_m),float(max_pose_offset_m),
                    float(min_stretch),float(max_stretch))
 
     def validate_native(self,vertices,faces):
@@ -88,10 +96,20 @@ class RegisteredBodyTransport:
 
     def pose(self,posed):
         y=self.anchors.geometry(posed)
+        self.verify_pose(posed,y)
+        return y
+
+    def verify_pose(self,posed,y):
         stretches=deformation_stretches(self.target_vertices,y,self.target_faces)
         if (np.min(stretches)<self.min_stretch or np.max(stretches)>self.max_stretch):
             raise ValueError("registered target pose outside declared stretch bounds")
-        return y
+        error=0.
+        for i,j,bs,bt in self.overlay.cells:
+            error=max(error,float(np.max(np.linalg.norm(
+                bs@posed[self.native_faces[i]]-bt@y[self.target_faces[j]],axis=1))))
+        if error>self.max_pose_offset_m:
+            raise ValueError("registered whole-chart posed offset exceeds bound")
+        return error
 
     def proxy(self,values):
         """Nodal kinematic sensitivity only, never an integrated physical load."""
@@ -104,6 +122,7 @@ class RegisteredBodyTransport:
                 "native_carrier_sha256":carrier_digest(self.native_vertices,self.native_faces),
                 "target_carrier_sha256":carrier_digest(self.target_vertices,self.target_faces),
                 "max_reference_offset_m":self.max_offset_m,
+                "max_pose_offset_m":self.max_pose_offset_m,
                 "target_stretch_bounds":[self.min_stretch,self.max_stretch],
                 "promotion":0}
 
@@ -200,6 +219,8 @@ class RegisteredBodyAtlas:
 
     def pose(self,posed):
         y=self._glue(posed,geometry=True)
+        for source,target,patch in self.patches:
+            patch.verify_pose(posed[source],y[target])
         stretches=deformation_stretches(self.target_vertices,y,self.target_faces)
         if np.min(stretches)<self.min_stretch or np.max(stretches)>self.max_stretch:
             raise ValueError("registered atlas pose outside declared stretch bounds")
