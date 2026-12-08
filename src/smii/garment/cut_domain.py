@@ -248,3 +248,78 @@ def select_cut_domain_result(vertices, faces, candidates, forbidden_edges, evalu
     """
     return _select_cut_domain(vertices, faces, candidates, forbidden_edges,
                               evaluate, lambda x: x["score_j"])
+
+
+def geometry_cut_family(vertices,faces,edge_cost,forbidden_edges=(),*,max_candidates=64,
+                        coarse_fractions=(0.,.125,.25,.5,1.)):
+    """Whole-carrier dual forest seeds, followed by bounded seam removal.
+
+    Retain expensive-to-cut edges first; forbidden internal edges are
+    mandatory glue, never cut. For each coarse retained forest fraction
+    materialize and check disks. Restore compatible additional edges in
+    cost order. No fixed chart count, and no global optimality assertion.
+    """
+    xyz=np.asarray(vertices,dtype=float)
+    tri=np.asarray(faces)
+    if (type(max_candidates) is not int or max_candidates<1 or not coarse_fractions
+            or any(not np.isfinite(q) or not 0<=q<=1 for q in coarse_fractions)):
+        raise ValueError("invalid geometry cut budget")
+    # Validate original carrier rather than rely on the graph alone.
+    if (xyz.ndim!=2 or xyz.shape[1]!=3 or not np.isfinite(xyz).all()
+            or tri.ndim!=2 or tri.shape[1]!=3 or tri.dtype.kind not in "iu"
+            or not len(tri) or tri.min()<0 or tri.max()>=len(xyz)
+            or not _oriented_manifold(tri)):
+        raise ValueError("invalid source carrier")
+    inc=incidence(tri)
+    internal={e for e,rows in inc.items() if len(rows)==2}
+    forbidden={edge(a,b) for a,b in forbidden_edges}
+    if not forbidden.issubset(inc):
+        raise ValueError("forbidden edge outside source")
+    mandatory=internal&forbidden
+    allowed=internal-mandatory
+    costs={e:float(edge_cost[e]) for e in allowed}
+    if any(not np.isfinite(v) or v<0 for v in costs.values()):
+        raise ValueError("invalid source edge cut cost")
+    ranking=sorted(allowed,key=lambda e:(-costs[e],e))
+    seen=set()
+    out=[]
+    def consider(cut):
+        key=tuple(sorted(cut))
+        if key in seen or len(out)>=max_candidates:
+            return False
+        seen.add(key)
+        try:
+            d=materialize_cut_domain(xyz,tri,key)
+        except ValueError:
+            return False
+        if not all(c.is_disk for c in d.charts):
+            return False
+        out.append(key)
+        return True
+    consider(())
+    parent=list(range(len(tri)))
+    def root(i):
+        while parent[i]!=i:
+            parent[i]=parent[parent[i]]
+            i=parent[i]
+        return i
+    def glue(e):
+        a,b=(root(row[0]) for row in inc[e])
+        if a==b:
+            return False
+        parent[max(a,b)]=min(a,b)
+        return True
+    for e in mandatory:
+        glue(e)
+    forest=[e for e in ranking if glue(e)]
+    for q in sorted(set(coarse_fractions),reverse=True):
+        cut=allowed-set(forest[:int(np.ceil(q*len(forest)))])
+        if not consider(cut) and tuple(sorted(cut)) not in out:
+            continue
+        # Actual disk validation on every reverse move, not a graph proxy.
+        for e in ranking:
+            if len(out)>=max_candidates:
+                break
+            if e in cut and consider(cut-{e}):
+                cut=cut-{e}
+    return tuple(out)
