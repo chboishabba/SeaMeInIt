@@ -92,6 +92,8 @@ def test_public_registered_native_to_independent_cloth(tmp_path):
     assert report["registered_body_transport"]["target_carrier_sha256"]==report["body_carrier_sha256"]
     assert [r[0] for r in report["original_rejected_movements"]]==[1,2]
     paths=export_selected_pattern(pattern,report,tmp_path/"registered")
+    import json
+    assert json.loads(paths["manifest"].read_text())["registered_body_transport"]==report["registered_body_transport"]
     with np.load(paths["assembly"],allow_pickle=False) as data:
         np.testing.assert_array_equal(data["ordinal"],[0,3])
         np.testing.assert_array_equal(data["weight"],[1.,0.])
