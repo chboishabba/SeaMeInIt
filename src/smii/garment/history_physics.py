@@ -159,12 +159,75 @@ def assembly_source_order(domain, assembly, n):
     return np.array([lookup[v] for v in range(n)],dtype=int)
 
 
+@dataclass(frozen=True)
+class SourceLoadPartition:
+    """Reference-area partition of a declared lumped source load.
+
+    P maps source positions to duplicated cut nodes; W distributes
+    integrated loads. P^T W=I and W^T is the work-conjugate readback.
+    This is an explicit discretization policy, not an inferred traction.
+    """
+    order: np.ndarray
+    weights: np.ndarray
+    source_count: int
+
+    def distribute(self, values):
+        v=np.asarray(values,dtype=float)
+        if v.ndim not in (1,2) or len(v)!=self.source_count or not np.isfinite(v).all():
+            raise ValueError("invalid integrated source load")
+        return v[self.order]*self.weights.reshape((-1,)+(1,)*(v.ndim-1))
+
+    def readback(self, values):
+        v=np.asarray(values,dtype=float)
+        if v.ndim not in (1,2) or len(v)!=len(self.order) or not np.isfinite(v).all():
+            raise ValueError("invalid assembled field")
+        out=np.zeros((self.source_count,)+v.shape[1:])
+        np.add.at(out,self.order,v*self.weights.reshape((-1,)+(1,)*(v.ndim-1)))
+        return out
+
+
+def reference_area_load_partition(domain,assembly,n):
+    """Use original physical reference face areas, never arbitrary UV areas."""
+    count=assembly["node_count"]
+    order=np.full(count,-1,dtype=int)
+    areas=np.zeros(count)
+    seen=set()
+    for chart,mapping in zip(domain.charts,assembly["chart_to_assembly"]):
+        mapping=np.asarray(mapping)
+        for v,s in zip(mapping,chart.source_vertex_ids):
+            v,s=int(v),int(s)
+            if not 0<=s<n or not 0<=v<count or order[v] not in (-1,s):
+                raise ValueError("inconsistent split source identity")
+            order[v]=s
+        for fid,face in zip(chart.source_face_ids,chart.faces):
+            if fid in seen:
+                raise ValueError("duplicate source face in load partition")
+            seen.add(fid)
+            p=chart.vertices[face]
+            area=float(np.linalg.norm(np.cross(p[1]-p[0],p[2]-p[0]))/2)
+            if not np.isfinite(area) or area<=0:
+                raise ValueError("singular source reference area")
+            np.add.at(areas,mapping[face],area/3)
+    if set(order)!=set(range(n)) or np.any(areas<=0) or not np.isfinite(areas).all():
+        raise ValueError("incomplete source load partition")
+    total=np.bincount(order,weights=areas,minlength=n)
+    w=areas/total[order]
+    if not np.allclose(np.bincount(order,weights=w,minlength=n),1.,rtol=0,atol=1e-12):
+        raise ValueError("source load partition does not conserve totals")
+    order.setflags(write=False)
+    w.setflags(write=False)
+    return SourceLoadPartition(order,w,n)
+
+
 def history_evaluator(bound, history_gate, conductance_for_design, solver_policy=None, *,
-                      trajectory_segments=(),sweep_policy=None):
+                      trajectory_segments=(),sweep_policy=None,split_load_policy=None):
     """Evaluate every admitted history before weighting the actual solved energy."""
     policy=dict(solver_policy or {})
-    if any(k in policy for k in ('stitch_stiffness_n_per_m','seam_conductance_w_per_k')):
-        raise ValueError('compliant seams require explicit per-cut-node history loads and constraints')
+    compliant=policy.get("stitch_stiffness_n_per_m") is not None
+    if compliant!=(policy.get("seam_conductance_w_per_k") is not None):
+        raise ValueError("explicit mechanical and thermal seam laws required together")
+    if (compliant and split_load_policy!="reference_area") or (not compliant and split_load_policy is not None):
+        raise ValueError("compliant seams require explicit reference_area lumped load policy")
     segments=tuple((tuple(a),tuple(b)) for a,b in trajectory_segments)
     roster={(row.ordinal,row.pose_id):row for row in bound}
     if (segments and sweep_policy is None) or (sweep_policy is not None and not segments):
@@ -182,13 +245,21 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
                                    rtol=1e-12,atol=0)):
             raise ValueError("physical evaluation lost original admitted histories")
         try:
-            assembly=welded_cut_incidence(domain,uv)
-            order=assembly_source_order(domain,assembly,len(bound[0].xyz_m))
+            assembly=welded_cut_incidence(domain,uv,weld=not compliant)
+            n=len(bound[0].xyz_m)
+            if compliant:
+                transfer=reference_area_load_partition(domain,assembly,n)
+                order=transfer.order
+            else:
+                order=assembly_source_order(domain,assembly,n)
+                transfer=SourceLoadPartition(order,np.ones(len(order)),n)
         except ValueError:
             # A candidate-specific incidence refusal must not abort the
             # remaining finite cut/material family.
             return None
-        inverse=np.argsort(order)
+        seam_sides=tuple((int(assembly['chart_to_assembly'][cid][a]),
+                          int(assembly['chart_to_assembly'][cid][b]))
+                         for sides in domain.seam_pairs.values() for cid,a,b,_ in sides)
         conductivity=np.array(conductance_for_design(design_id,deepcopy(domain),tuple(a.copy() for a in uv),laws),
                               dtype=float,copy=True)
         if (conductivity.shape!=(len(laws),) or not np.isfinite(conductivity).all()
@@ -199,20 +270,20 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
         dissipated=[]
         for row in bound:
             src=row.source
-            fixed={int(inverse[v]):t for v,t in src["fixed_k"].items()}
-            separator=[int(inverse[v]) for v in src["separator"]]
+            fixed={i:src["fixed_k"][int(v)] for i,v in enumerate(order) if int(v) in src["fixed_k"]}
+            separator=[i for i,v in enumerate(order) if int(v) in src["separator"]]
             lower=src.get("lower_bound_m")
             lag=src.get("lagged_friction")
             friction=None if lag is None else {"reference_xyz":lag.reference_xyz[order],
-                "normals":lag.normals[order],"normal_load_n":lag.normal_load_n[order],
+                "normals":lag.normals[order],"normal_load_n":transfer.distribute(lag.normal_load_n),
                 "mu":lag.mu[order],"smoothing_m":lag.smoothing_m}
             # Candidate material rest is independent of posed body geometry.
             # For curved rest use a separately supplied source rest producer;
             # a preferred angle is explicit in this finite route.
             try:
                 result=solve_coupled_cut(domain,uv,row.xyz_m[order],laws,conductivity,
-                    src["applied_n"][order],src["free_mask"][order],fixed,
-                    src["heat_w"][order],separator,
+                    transfer.distribute(src["applied_n"]),src["free_mask"][order],fixed,
+                    transfer.distribute(src["heat_w"]),separator,
                     lower_bound_m=None if lower is None else lower[order],
                     body_surface=src.get("body_surface"),lagged_friction=friction,**policy)
             except (ValueError,np.linalg.LinAlgError):
@@ -221,8 +292,11 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
                 return None
             # Reopen consumer geometry in original source order, but retain
             # actual chart and assembly realization for manufacturing.
-            result["source_xyz_m"]=result["xyz_m"][inverse].copy()
-            result["source_temperature_k"]=result["thermal"]["temperature_k"][inverse].copy()
+            result["source_xyz_m"]=transfer.readback(result["xyz_m"])
+            result["source_temperature_k"]=transfer.readback(result["thermal"]["temperature_k"])
+            result["source_readback_semantics"]="reference-area weighted, not an inverse" if compliant else "bijective"
+            result["split_load_weights"]=transfer.weights.copy()
+            result["assembly_seam_sides"]=seam_sides
             result["assembly_to_source"]=order.copy()
             result["seam_source_edges"]=tuple(sorted(domain.seam_pairs))
             if not history_gate(row,deepcopy(result)):
@@ -299,12 +373,12 @@ def finite_demand_gate(row, report, *, temperature_cap_field=None,
         cap=demand_lower(row,temperature_cap_field)
         if np.any(cap<=0):
             raise ValueError("temperature cap must be absolute K")
-        if np.any(report["source_temperature_k"]>cap):
+        if np.any(report["thermal"]["temperature_k"]>cap[np.asarray(report["assembly_to_source"])]):
             return False
     order=np.asarray(report["assembly_to_source"])
     faces=order[report["assembly"]["faces"]]
-    xyz=np.asarray(report["source_xyz_m"])
-    triangles=xyz[faces]
+    xyz=np.asarray(report["xyz_m"])
+    triangles=xyz[report["assembly"]["faces"]]
     if line_force_floor_field is not None:
         directions=np.asarray(source_directions,dtype=float)
         if directions.shape!=(len(faces),2) or not np.isfinite(directions).all():
@@ -331,7 +405,7 @@ def finite_demand_gate(row, report, *, temperature_cap_field=None,
         if len(risky):
             center=risky.mean(axis=1)
             radius=np.linalg.norm(risky-center[:,None,:],axis=2).max(axis=1)
-            for a,b in report["seam_source_edges"]:
+            for a,b in report["assembly_seam_sides"]:
                 edge=xyz[b]-xyz[a]
                 length2=float(edge@edge)
                 if not np.isfinite(length2) or length2<=0:
