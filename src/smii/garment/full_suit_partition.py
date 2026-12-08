@@ -325,7 +325,7 @@ class FullSuitPartitioner:
     def partition_from_rom_histories(self, vertices, faces, aggregation, projector,
             source_histories, required_fields, cuts, forbidden_edges, designs, *,
             history_gate, seam_weight_j_per_m, max_relative_seam_mismatch,
-            process_evaluate, conductance_for_design, solver_policy=None):
+            process_evaluate, conductance_for_design, solver_policy=None, cut_generation=None):
         """Use admitted original ROM identities and coupled physics before selection.
 
         The source history producer supplies explicitly source-addressed cloth
@@ -338,6 +338,29 @@ class FullSuitPartitioner:
             raise ValueError("coupled ROM route requires physical/process gates and design conductance")
         bound=bind_rom_histories(aggregation,projector,source_histories,
                                  required_fields,len(vertices),source_carrier_sha256=carrier_digest(vertices,faces))
+        generated=False
+        if cuts is None:
+            from .cut_domain import geometry_cut_family,incidence
+            from .history_physics import demand_upper
+            if cut_generation is None:
+                raise ValueError("generated cuts require explicit risk and search policy")
+            cfg=dict(cut_generation)
+            field=cfg.pop("risk_field")
+            risk_scale=float(cfg.pop("risk_scale"))
+            length_scale=float(cfg.pop("length_scale"))
+            if not np.isfinite([risk_scale,length_scale]).all() or min(risk_scale,length_scale)<0:
+                raise ValueError("invalid cut generation ranking weights")
+            risk=np.maximum.reduce([demand_upper(row,field) for row in bound])
+            xyz=np.asarray(vertices,dtype=float)
+            costs={e:float(np.linalg.norm(xyz[e[0]]-xyz[e[1]])*(length_scale+risk_scale*max(0.,risk[e[0]],risk[e[1]])))
+                   for e,rows in incidence(faces).items() if len(rows)==2}
+            forbidden_edges=tuple(forbidden_edges)
+            cuts=geometry_cut_family(vertices,faces,costs,forbidden_edges,**cfg)
+            generated=True
+            if not cuts:
+                return None,{"promotion":0,"blocker":"no_generated_disk_candidate"}
+        elif cut_generation is not None:
+            raise ValueError("choose supplied cuts or generated whole-domain family")
         evaluate=history_evaluator(bound,history_gate,conductance_for_design,solver_policy)
         pattern,report=self.partition_from_design_candidates(
             vertices,faces,[row.xyz_m for row in bound],
@@ -346,7 +369,7 @@ class FullSuitPartitioner:
             max_relative_seam_mismatch=max_relative_seam_mismatch,
             response_admissible=None,process_evaluate=process_evaluate,
             assembled_evaluate=evaluate)
-        return pattern,{**report,"history_gate_supplied":True,
+        return pattern,{**report,"history_gate_supplied":True,"geometry_generated_cuts":generated,
             "source_carrier_sha256":carrier_digest(vertices,faces),
             "basis_matrix_sha256":aggregation.basis_matrix_sha256,
             "admitted_history_demand":tuple({"ordinal":r.ordinal,"pose_id":r.pose_id,
