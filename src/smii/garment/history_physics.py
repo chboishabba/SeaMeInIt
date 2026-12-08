@@ -106,6 +106,12 @@ def bind_rom_histories(aggregation, projector, source_histories, required_fields
                 "heat_w":_array(raw["heat_w"],(n,)),
                 "fixed_k":MappingProxyType(dict(raw["fixed_k"])),
                 "separator":tuple(raw["separator"])}
+        if "lagged_friction" in raw:
+            from .shell_energy import LaggedFriction
+            lag=LaggedFriction.bind(**dict(raw["lagged_friction"]))
+            if lag.reference_xyz.shape!=(n,3):
+                raise ValueError("lagged friction does not match cloth carrier")
+            source["lagged_friction"]=lag
         if "body_surface" in raw:
             from ..meshing.material_geometry import triangles,frame
             body,faces=raw["body_surface"]
@@ -165,7 +171,7 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
         raise ValueError("trajectory must use actual distinct admitted history identities")
     if segments and any("body_surface" not in roster[key].source for pair in segments for key in pair):
         raise ValueError("swept trajectory requires actual body surfaces")
-    if "lower_bound_m" in policy or "body_surface" in policy or "shell_reference_xyz" in policy:
+    if "lower_bound_m" in policy or "body_surface" in policy or "shell_reference_xyz" in policy or "lagged_friction" in policy:
         raise ValueError("contact and reference geometry belong to source history/candidate")
 
     def evaluate(design_id,domain,uv,laws,motions,weights):
@@ -188,11 +194,16 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
             raise ValueError("invalid design-specific sheet conductance")
         reports=[]
         energy=[]
+        dissipated=[]
         for row in bound:
             src=row.source
             fixed={int(inverse[v]):t for v,t in src["fixed_k"].items()}
             separator=[int(inverse[v]) for v in src["separator"]]
             lower=src.get("lower_bound_m")
+            lag=src.get("lagged_friction")
+            friction=None if lag is None else {"reference_xyz":lag.reference_xyz[order],
+                "normals":lag.normals[order],"normal_load_n":lag.capacity_n[order],
+                "mu":1.,"smoothing_m":lag.smoothing_m}
             # Candidate material rest is independent of posed body geometry.
             # For curved rest use a separately supplied source rest producer;
             # a preferred angle is explicit in this finite route.
@@ -201,7 +212,7 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
                     src["applied_n"][order],src["free_mask"][order],fixed,
                     src["heat_w"][order],separator,
                     lower_bound_m=None if lower is None else lower[order],
-                    body_surface=src.get("body_surface"),**policy)
+                    body_surface=src.get("body_surface"),lagged_friction=friction,**policy)
             except (ValueError,np.linalg.LinAlgError):
                 return None
             if not result["converged"]:
@@ -219,6 +230,7 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
             if not np.isfinite(e) or e<0:
                 raise ValueError("invalid solved material energy")
             energy.append(e)
+            dissipated.append(float(response.get("incremental_dissipation_j",0.)))
             reports.append({"ordinal":row.ordinal,"pose_id":row.pose_id,
                             "weight":row.weight,"result":result})
         swept=[]
@@ -238,7 +250,7 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
                 swept.append((a,b,report))
         return {"objective_j":float(np.asarray(weights)@energy),
                 "swept_trajectory":tuple(swept),
-                "history_energy_j":tuple(energy),"histories":tuple(reports),"promotion":0}
+                "history_energy_j":tuple(energy),"history_dissipation_j":tuple(dissipated),"histories":tuple(reports),"promotion":0}
     return evaluate
 
 
