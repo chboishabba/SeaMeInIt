@@ -30,7 +30,8 @@ def separating_axis(a,b):
     for p in b:
         for j,q in enumerate(a):
             e=ae[j]
-            axes.append(p-q-e*np.clip((p-q)@e/(e@e),0.,1.))
+            if e@e>0:
+                axes.append(p-q-e*np.clip((p-q)@e/(e@e),0.,1.))
     best=(-np.inf,None)
     for axis in axes:
         norm=np.linalg.norm(axis)
@@ -51,6 +52,8 @@ class SurfaceCage:
     node_count: int
     clearance_m: float
     numerical_slack_m: float
+    row_incidence: tuple
+    body_node_count: int
 
     def gaps(self,x):
         return self.matrix@np.asarray(x,dtype=float).reshape(-1)-self.offset
@@ -107,9 +110,16 @@ class SurfaceCage:
             if np.any(movable):
                 multipliers[movable],_=nnls(rows[movable][:,mask].T,-net.ravel()[mask])
             reaction=rows.T@multipliers
+        body_reaction=np.zeros((self.body_node_count,3))
+        for row_id,force in zip(active,multipliers[:len(active)]):
+            kind,_,_,v,w=self.row_incidence[row_id]
+            if kind=="body":
+                body_reaction[w]-=force*self.matrix[row_id].reshape(-1,3)[v]
         return reaction.reshape(x.shape),{
             "active_surface_rows":active,
             "surface_multipliers_n":multipliers[:len(active)],
+            "surface_body_reaction_n":body_reaction,
+            "max_surface_complementarity_nm":float(np.max(np.abs(multipliers[:len(active)]*g[active]))) if len(active) else 0.,
             "min_surface_margin_m":float(np.min(g)) if len(g) else None,
             "max_surface_violation_m":float(max(0.,-np.min(g))) if len(g) else 0.}
 
@@ -121,8 +131,8 @@ def compile_surface_cage(cloth_xyz,cloth_faces,body_xyz,body_faces,*,
     """One conservative whole-domain branch of contact geometry.
 
     Every cloth/body pair and nonincident cloth/cloth pair is constrained.
-    Adjacent self faces are outside this clearance model. No closed-volume
-    inside/outside certificate; caller must establish the initial side.
+    Adjacent self faces are outside this clearance model. Closed oriented
+    bodies have an initial winding check; no injectivity certificate.
     """
     x=np.asarray(cloth_xyz,dtype=float)
     f=np.asarray(cloth_faces)
@@ -157,20 +167,24 @@ def compile_surface_cage(cloth_xyz,cloth_faces,body_xyz,body_faces,*,
                 raise ValueError("initial cloth is not witnessed outside body")
     rows=[]
     offsets=[]
+    provenance=[]
+    bf=np.asarray(body_faces)
     def axis(p,q):
         gap,n=separating_axis(p,q)
         if n is None or gap<clearance_m:
             raise ValueError("no witnessed whole-face clearance")
         return n
     for i,p in enumerate(a):
-        for q in b:
+        for j,q in enumerate(b):
             n=axis(p,q)
-            rhs=float(np.max(q@n)+clearance_m)
+            support=int(np.argmax(q@n))
+            rhs=float(q[support]@n+clearance_m)
             for v in f[i]:
                 row=np.zeros_like(x)
                 row[v]=n
                 rows.append(row.ravel())
                 offsets.append(rhs)
+                provenance.append(("body",i,j,int(v),int(bf[j,support])))
     if self_contact:
         for i,p in enumerate(a):
             for j in range(i):
@@ -184,11 +198,13 @@ def compile_surface_cage(cloth_xyz,cloth_faces,body_xyz,body_faces,*,
                         row[w]=-n
                         rows.append(row.ravel())
                         offsets.append(clearance_m)
+                        provenance.append(("self",i,j,int(v),int(w)))
     A=np.asarray(rows,dtype=float).reshape(-1,x.size)
     h=np.asarray(offsets,dtype=float)
     A.setflags(write=False)
     h.setflags(write=False)
-    cage=SurfaceCage(A,h,len(x),float(clearance_m),float(numerical_slack_m))
+    cage=SurfaceCage(A,h,len(x),float(clearance_m),float(numerical_slack_m),
+                     tuple(provenance),len(body_xyz))
     if not cage.feasible(x):
         raise ValueError("initial surface cage infeasible")
     return cage
