@@ -298,7 +298,33 @@ def selected_assembly_arrays(pattern,physical,*,tolerance_mm):
         weights.append(w)
     if not any(w>0 for w in weights):
         raise ValueError("selected history measure missing")
+    extra={}
+    for field,shape in (("assembled_applied_n",(n,3)),("assembled_heat_w",(n,))):
+        if any(field in row["result"] for row in histories):
+            values=[np.asarray(row["result"][field],dtype=float) for row in histories]
+            if any(v.shape!=shape or not np.isfinite(v).all() for v in values):
+                raise ValueError("invalid selected physical load history")
+            extra[field]=np.stack(values)
+    thermal=[row["result"]["thermal"] for row in histories]
+    if any(t.get("thermal_dt_s") is not None for t in thermal):
+        dt=np.asarray([t["thermal_dt_s"] for t in thermal],dtype=float)
+        if not np.isfinite(dt).all() or np.any(dt<=0):
+            raise ValueError("invalid selected thermal chronology")
+        extra["thermal_dt_s"]=dt
+        for field in ("capacity_j_per_k","previous_temperature_k","storage_rate_w"):
+            values=np.asarray([t[field] for t in thermal],dtype=float)
+            if values.shape!=(len(histories),n) or not np.isfinite(values).all():
+                raise ValueError("invalid selected thermal state history")
+            extra[field]=values
+        cap=extra["capacity_j_per_k"]
+        old=extra["previous_temperature_k"]
+        if (np.any(cap<=0) or np.any(old<=0) or not np.all(cap==cap[0])
+                or not np.array_equal(old[1:],np.asarray(temp)[:-1])
+                or not np.allclose(extra["storage_rate_w"],cap/dt[:,None]*(np.asarray(temp)-old),
+                                   rtol=1e-10,atol=1e-10)):
+            raise ValueError("selected thermal predecessor or storage changed")
     return {"faces":faces,"face_rest_uv_m":rest,"assembly_to_source":source,
+            **extra,
             "seam_node_pairs":pairs,"ideal_weld":np.array(first["ideal_weld"]),
             "ordinal":np.array([k[0] for k in keys]),"pose_id":np.array([k[1] for k in keys]),
             "weight":np.array(weights),"xyz_m":np.stack(xyz),"temperature_k":np.stack(temp),
@@ -357,6 +383,7 @@ def write_selected_layout(pattern,report,output_dir,*,tolerance_mm=1e-7):
             "material_calibration":calibration,
             "thermal_calibration":thermal_calibration,
             "seam_calibration":None if physical is None else physical.get("seam_calibration"),
+            "seam_quadrature":None if physical is None else physical.get("seam_quadrature"),
             "coordinate_system":"Cartesian sheet; SVG y=height-y",
             "sheet_mm":[geometry["width_mm"],geometry["height_mm"]],
             "grain_scope":geometry["grain_scope"],"grain_policy":grain_record,
