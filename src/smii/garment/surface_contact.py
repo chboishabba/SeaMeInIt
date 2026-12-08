@@ -116,7 +116,8 @@ class SurfaceCage:
 
 def compile_surface_cage(cloth_xyz,cloth_faces,body_xyz,body_faces,*,
                          clearance_m, numerical_slack_m=1e-10,max_pairs=4096,
-                         self_contact=True,max_matrix_entries=10_000_000):
+                         self_contact=True,max_matrix_entries=10_000_000,
+                         require_outside_closed=True):
     """One conservative whole-domain branch of contact geometry.
 
     Every cloth/body pair and nonincident cloth/cloth pair is constrained.
@@ -138,6 +139,22 @@ def compile_surface_cage(cloth_xyz,cloth_faces,body_xyz,body_faces,*,
     if (type(max_matrix_entries) is not int or max_matrix_entries<1
             or 9*count*x.size>max_matrix_entries):
         raise ValueError("surface contact matrix budget exceeded")
+    if require_outside_closed:
+        from .cut_domain import incidence, _oriented_manifold
+        bf=np.asarray(body_faces)
+        if not _oriented_manifold(bf) or any(len(v)!=2 for v in incidence(bf).values()):
+            raise ValueError("closed oriented body surface required")
+        # Winding checks initial exterior for the declared closed model.
+        # This is not a proof of source surface injectivity.
+        for point in x:
+            r=b-point
+            l=np.linalg.norm(r,axis=2)
+            u,v,w=r[:,0],r[:,1],r[:,2]
+            det=np.einsum("ni,ni->n",u,np.cross(v,w))
+            den=np.prod(l,axis=1)+(u*v).sum(axis=1)*l[:,2]+(v*w).sum(axis=1)*l[:,0]+(w*u).sum(axis=1)*l[:,1]
+            winding=float(np.arctan2(det,den).sum()/(2*np.pi))
+            if not np.isfinite(winding) or abs(winding)>1e-7:
+                raise ValueError("initial cloth is not witnessed outside body")
     rows=[]
     offsets=[]
     def axis(p,q):
