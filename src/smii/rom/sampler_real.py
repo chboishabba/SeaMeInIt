@@ -884,8 +884,9 @@ def _save_coeff_samples(
     samples_payload: list[dict[str, Any]] = []
     for entry in sampled_fields:
         field = np.asarray(entry["field"], dtype=float).reshape(-1)
-        coeffs = projector.encode(field)
-        residual = field - projector.project(coeffs)
+        fitted = projector.fit_field(field)
+        coeffs = fitted["coefficients"]
+        residual = fitted["residual"]
         samples_payload.append(
             {
                 "pose_id": str(entry["pose_id"]),
@@ -894,6 +895,10 @@ def _save_coeff_samples(
                 "observations": _json_safe(entry.get("observations")),
                 "metadata": _json_safe(entry.get("metadata") or {}),
                 "pose_parameters": _json_safe(entry.get("pose_parameters")),
+                "source_fields": {"seam_sensitivity": field.tolist()},
+                "signed_projection_residual": {"seam_sensitivity": residual.tolist()},
+                "projection_rank": fitted["rank"],
+                "projection_weighted_residual_l2": fitted["weighted_residual_l2"],
                 "projection_residual_linf": float(np.max(np.abs(residual))),
                 "projection_residual_l2": float(np.linalg.norm(residual)),
             }
@@ -903,6 +908,8 @@ def _save_coeff_samples(
         "meta": {
             "synthetic": False,
             "field_name": "seam_sensitivity",
+            "projection_method": "weighted_svd_least_squares",
+            "source_field_semantics": "sampler remapped kinematic proxy, not physical pressure or load",
             "basis_path": str(basis_path),
             "basis_hash": _sha256_path(basis_path),
             "basis_vertex_count": int(projector.vertex_count),
