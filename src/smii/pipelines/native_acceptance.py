@@ -42,7 +42,8 @@ def authorize_native_body(native,body_path,receipt_path,registered_transport=Non
 
     The sampler-native topology can differ from the repaired personal body.
     Nearest-neighbour proxy remap cannot authorize physical ROM on that
-    body. Refuse that branch until a registered material map is supplied.
+    body. A supplied registered transport must reopen the authorized
+    final geometry; without one the native ordered geometry must match.
     """
     import numpy as np
     from smii.meshing.body_carrier_v2_io import load_body_carrier_receipt_v2
@@ -116,6 +117,8 @@ def _worker(case_path,root):
         native=read_native_history(archive)
         # Archive validation, not a claim of anatomical/clinical validity.
         authority={} if body_path is None else authorize_native_body(native,body_path,receipt_path,case.get("registered_transport"))
+        if scope=="personal_asset" and native["meta"]["provenance"].get("body_file_sha256")!=authority["authorized_body_sha256"]:
+            raise ValueError("native acquisition is not bound to original authorized body bytes")
         del native
         phase="whole_design"
         _checkpoint(root,phase,scope=scope,archive_sha256=archive_hash,**authority)
@@ -127,6 +130,11 @@ def _worker(case_path,root):
             return 2
         if _file_hash(archive)!=archive_hash:
             raise ValueError("native archive changed during acceptance")
+        registration=report.get("registered_body_transport")
+        if authority and authority["registered_body_transport"]!=registration:
+            raise ValueError("selected registered body lineage changed")
+        if not authority and registration is not None:
+            authority={"registered_body_transport":registration}
         selected=report["evaluation"]
         physical=selected["assembled_physics"]
         rows=physical["histories"]
@@ -134,7 +142,7 @@ def _worker(case_path,root):
         actual=[(r["ordinal"],r["pose_id"],float(r["weight"])) for r in rows]
         if actual!=expected or not rows or any(not r["result"]["converged"] for r in rows):
             raise ValueError("selected history roster or original equilibrium not admitted")
-        if authority and (_file_hash(body_path)!=authority["authorized_body_sha256"]
+        if "authorized_body_sha256" in authority and (_file_hash(body_path)!=authority["authorized_body_sha256"]
                           or _file_hash(receipt_path)!=authority["body_receipt_sha256"]):
             raise ValueError("original body authorization changed during acceptance")
         phase="selected_export"
