@@ -325,12 +325,14 @@ def selected_assembly_arrays(pattern,physical,*,tolerance_mm):
                                    rtol=1e-10,atol=1e-10)):
             raise ValueError("selected thermal predecessor or storage changed")
     states=[row["result"].get("friction_state") for row in histories]
+    if bool(physical.get("friction_scope"))!=any(s is not None for s in states):
+        raise ValueError("selected friction scope and history disagree")
     if any(s is not None for s in states):
         from ..garment.friction_history import TangentialReturn
         if any(s is None for s in states):
             raise ValueError("selected friction history incomplete")
         previous=None
-        for x,s in zip(xyz,states):
+        for x,s,row in zip(xyz,states,histories):
             a=np.asarray(s["frame_axes"])
             N=np.asarray(s["normal_load_n"])
             k=np.asarray(s["stiffness_n_per_m"])
@@ -341,6 +343,7 @@ def selected_assembly_arrays(pattern,physical,*,tolerance_mm):
                     or ids.dtype.kind not in "iu" or np.any(ids<0)
                     or np.any(N<0) or np.any(k<=0) or np.any(mu<0)
                     or not all(np.isfinite(v).all() for v in (a,N,k,mu))
+                    or type(s["reaction_iterations"]) is not int or s["reaction_iterations"]<1
                     or not np.isfinite(s["reaction_tolerance_n"]) or s["reaction_tolerance_n"]<=0
                     or not np.isfinite(s["actual_normal_reaction_n"]).all()
                     or np.shape(s["actual_normal_reaction_n"])!=(n,)
@@ -353,7 +356,15 @@ def selected_assembly_arrays(pattern,physical,*,tolerance_mm):
                         or not np.array_equal(mu,previous["mu"])
                         or not np.array_equal(s["plastic_before_m"][keep],previous["plastic_after_m"][keep])):
                     raise ValueError("selected friction predecessor changed")
-            term=TangentialReturn(s["frame_origin_m"],a,s["plastic_before_m"],k,N,mu)
+            result=row["result"]
+            terms=result["friction_terms"]
+            if len(terms)!=1 or not isinstance(terms[0],TangentialReturn):
+                raise ValueError("selected friction operator changed")
+            term=terms[0]
+            actual=term.verify_reactions(x,result["surface_cage"],result["mechanical"]["balance"],ids,
+                                        tolerance_n=s["reaction_tolerance_n"])
+            if not np.array_equal(actual,s["actual_normal_reaction_n"]):
+                raise ValueError("selected friction reaction readback changed")
             for field,value in term.state(x).items():
                 if np.shape(s[field])!=value.shape or not np.allclose(s[field],value,rtol=1e-10,atol=1e-12):
                     raise ValueError("selected friction response changed")
