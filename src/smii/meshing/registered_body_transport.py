@@ -158,6 +158,7 @@ class RegisteredBodyAtlas:
                 or not 0<min_stretch<=1<=max_stretch):
             raise ValueError("invalid registered atlas policy")
         seen_s=set(); seen_t=set(); names=set(); bound=[]
+        addresses={}
         for source_ids,target_ids,patch in patches:
             if not isinstance(patch,RegisteredBodyTransport):
                 raise ValueError("atlas requires actual registered chart objects")
@@ -180,6 +181,17 @@ class RegisteredBodyAtlas:
             if name in names:
                 raise ValueError("duplicate registered chart identity")
             names.add(name)
+            # Compare actual global source coefficient stencils, not just
+            # equality for a convenient scalar observation. This pays
+            # every P1 scalar at the shared target vertex independently
+            # of which proxy field happens to be sampled later.
+            for k,node in enumerate(b):
+                ids=a[patch.native_faces[patch.anchors.face_ids[k]]]
+                weights=patch.anchors.barycentric[k]
+                stencil={int(i):float(w) for i,w in zip(ids,weights) if w!=0}
+                old=addresses.setdefault(int(node),stencil)
+                if any(abs(old.get(i,0.)-stencil.get(i,0.))>1e-12 for i in old.keys()|stencil.keys()):
+                    raise ValueError("registered atlas shared material address disagreement")
             bound.append((a,b,patch))
         if (seen_s!=set(range(len(f))) or seen_t!=set(range(len(g)))
                 or set(f.ravel())!=set(range(len(v))) or set(g.ravel())!=set(range(len(x)))):
@@ -235,5 +247,6 @@ class RegisteredBodyAtlas:
                 "native_carrier_sha256":carrier_digest(self.native_vertices,self.native_faces),
                 "target_carrier_sha256":carrier_digest(self.target_vertices,self.target_faces),
                 "geometry_tolerance_m":self.geometry_tolerance_m,"proxy_tolerance":self.proxy_tolerance,
+                "shared_address_weight_tolerance":1e-12,
                 "target_stretch_bounds":[self.min_stretch,self.max_stretch],
                 "patches":[p.evidence() for _,_,p in self.patches],"promotion":0}
