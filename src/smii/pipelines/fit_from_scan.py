@@ -1,4 +1,4 @@
-"""Fit SMPL-X parameters against a point-cloud scan using ICP."""
+"""Legacy sphere ICP diagnostic; use addressed_scan for measured body geometry."""
 
 from __future__ import annotations
 
@@ -35,9 +35,12 @@ class RegistrationResult:
     fitness: float
     rmse: float
     output_mesh_path: Path | None
+    scope: str = "legacy_sphere_diagnostic"
 
     def to_dict(self) -> dict:
         return {
+            "scope": self.scope,
+            "promotion": 0,
             "betas": self.betas.tolist(),
             "transformation": self.transformation.tolist(),
             "fitness": float(self.fitness),
@@ -64,7 +67,7 @@ def create_parametric_mesh(
     *,
     subdivisions: int = 3,
 ) -> "o3d.geometry.TriangleMesh":
-    """Create a template mesh representing the SMPL-X body for ICP alignment."""
+    """Legacy sphere fixture only: not SMPL-X geometry."""
 
     o3d_mod = _ensure_open3d()
     mesh = o3d_mod.geometry.TriangleMesh.create_sphere(radius=_betas_to_scale(list(betas or [])))
@@ -114,14 +117,14 @@ def fit_scan_to_smplx(
     settings: ICPSettings | None = None,
     output_mesh_path: Path | None = None,
 ) -> RegistrationResult:
-    """Align a SMPL-X template mesh to a point cloud using ICP."""
+    """Legacy sphere alignment diagnostic, never anatomical authorization."""
 
     o3d_mod = _ensure_open3d()
     cloud_path = Path(point_cloud_path)
     cloud = _load_point_cloud(cloud_path)
 
     betas_array = np.array(list(betas or np.zeros(10)), dtype=float)
-    template_mesh = create_parametric_mesh(betas_array)
+    template_mesh = create_parametric_mesh(betas_array.tolist())
     template_points = template_mesh.sample_points_uniformly(number_of_points=10000)
     template_points = _prepare_point_cloud(template_points)
 
