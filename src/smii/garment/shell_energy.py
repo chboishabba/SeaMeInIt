@@ -138,13 +138,15 @@ class LaggedFriction:
     normals: np.ndarray
     capacity_n: np.ndarray
     smoothing_m: float
+    normal_load_n: np.ndarray
+    mu: np.ndarray
 
     @classmethod
     def bind(cls,reference_xyz,normals,normal_load_n,mu,*,smoothing_m):
         x=np.array(reference_xyz,dtype=float,copy=True)
         n=np.array(normals,dtype=float,copy=True)
-        l=np.asarray(normal_load_n,dtype=float)
-        friction=np.broadcast_to(np.asarray(mu,dtype=float),(len(x),))
+        l=np.array(normal_load_n,dtype=float,copy=True)
+        friction=np.broadcast_to(np.asarray(mu,dtype=float),(len(x),)).copy()
         if (x.ndim!=2 or x.shape[1]!=3 or not len(x) or n.shape!=x.shape
                 or l.shape!=(len(x),) or not all(np.isfinite(a).all() for a in (x,n,l,friction))
                 or np.any(l<0) or np.any(friction<0)
@@ -154,9 +156,9 @@ class LaggedFriction:
         cap=l*friction
         if not np.isfinite(cap).all():
             raise ValueError("nonfinite friction capacity")
-        for a in (x,n,cap):
+        for a in (x,n,cap,l,friction):
             a.setflags(write=False)
-        return cls(x,n,cap,float(smoothing_m))
+        return cls(x,n,cap,float(smoothing_m),l,friction)
 
     def response(self,xyz):
         x=np.asarray(xyz,dtype=float)
