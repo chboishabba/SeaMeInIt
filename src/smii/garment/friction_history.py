@@ -115,7 +115,7 @@ class TangentialReturn:
             blocks.append(sparse.csr_matrix(a@H@a.T))
         return sparse.block_diag(blocks,format='csc')
 
-    def verify_reactions(self,xyz,cage,balance,face_ids,*,tolerance_n):
+    def normal_reactions(self,xyz,cage,balance,face_ids,*,tolerance_n):
         """Check supplied normal load against actual aligned body cage rows.
 
         Nonmatching body-face reactions refuse rather than contribute to
@@ -125,6 +125,7 @@ class TangentialReturn:
         local=cage.snapshot(xyz) if hasattr(cage,'snapshot') else cage
         ids=np.asarray(face_ids)
         actual=np.zeros(len(ids))
+        unmatched=np.zeros(len(ids))
         normals=np.cross(self.axes[:,:,0],self.axes[:,:,1])
         for rid,lam in zip(balance['active_surface_rows'],balance['surface_multipliers_n']):
             kind,_,face,v,_=local.row_incidence[rid]
@@ -133,10 +134,15 @@ class TangentialReturn:
             row=local.matrix[rid,3*v:3*v+3]
             n=np.asarray(row.toarray() if hasattr(row,'toarray') else row).ravel()
             if face!=ids[v] or abs(n@normals[v])<1-1e-8:
-                if lam>tolerance_n:
-                    raise ValueError('friction contact feature or normal changed')
+                unmatched[v]+=lam
             else:
                 actual[v]+=lam
+        if np.any(unmatched>tolerance_n):
+            raise ValueError('friction contact feature or normal changed')
+        return actual
+
+    def verify_reactions(self,xyz,cage,balance,face_ids,*,tolerance_n):
+        actual=self.normal_reactions(xyz,cage,balance,face_ids,tolerance_n=tolerance_n)
         if np.any(np.abs(actual-self.normal_load)>tolerance_n):
             raise ValueError('prescribed friction normal load differs from cage reaction')
         return actual
