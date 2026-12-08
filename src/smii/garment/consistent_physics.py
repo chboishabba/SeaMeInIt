@@ -39,6 +39,9 @@ class ConsistentSeam:
 
     @classmethod
     def bind(cls,domain,uv,assembly,law):
+        if (not np.isfinite([law.stiffness_n_per_m2,law.conductance_w_per_mk]).all()
+                or min(law.stiffness_n_per_m2,law.conductance_w_per_mk)<=0):
+            raise ValueError("invalid positive seam line coefficients")
         if assembly["ideal_weld"]:
             raise ValueError("consistent seam requires compliant incidence")
         maps=assembly["chart_to_assembly"]
