@@ -55,15 +55,15 @@ def test_whole_pose_overlay_catches_between_vertex_error():
         reg.validate_native(v,f[::-1])
 
 
-def test_public_registered_native_to_independent_cloth(tmp_path):
-    from test_public_native_acceptance import build_case
-    from smii.garment.full_suit_partition import FullSuitPartitioner,export_selected_pattern
+def build_case(work_dir):
+    from pathlib import Path
+    from runpy import run_path
+    base=run_path(str(Path(__file__).with_name('test_public_native_acceptance.py')))['build_case']
     from smii.rom.native_history import read_native_history
     from smii.rom.basis import KernelBasis,KernelProjector
     from smii.meshing.body_cloth_map import BodyClothMap
     from smii.meshing.common_refinement import build_common_refinement
-    case=build_case(tmp_path)
-    case.pop("scope")
+    case=base(work_dir)
     native=read_native_history(case["archive"])
     v,f=native["neutral_vertices"],native["native_faces"]
     cloth=case["cloth_vertices"]
@@ -79,12 +79,23 @@ def test_public_registered_native_to_independent_cloth(tmp_path):
         np.array([[1.,0.,0.],[0.,1.,0.],[0.,1.,0.],[0.,0.,1.]]),
         np.tile([0.,0.,.08],(4,1)),tolerance_m=1e-12)
     case["common_refinement"]=build_common_refinement(x[:,:2],g,cloth[:,:2],g,chart_id="person_to_cloth")
-    observed=[]
     def demand(key,pose,proxy):
-        observed.append((key[0],len(pose),float(pose[0,2])))
         assert len(proxy)==4
         return {"cap":np.full(4,330.)}
     case["demand_provider"]=demand
+    return case
+
+
+def test_public_registered_native_to_independent_cloth(tmp_path):
+    from smii.garment.full_suit_partition import FullSuitPartitioner,export_selected_pattern
+    case=build_case(tmp_path)
+    case.pop("scope")
+    observed=[]
+    original=case["demand_provider"]
+    def record(key,pose,proxy):
+        observed.append((key[0],len(pose),float(pose[0,2])))
+        return original(key,pose,proxy)
+    case["demand_provider"]=record
     pattern,report=FullSuitPartitioner().partition_from_native_history(**case)
     assert pattern is not None and report["selected_material_design"]=="a"
     assert [r[:2] for r in observed]==[(0,4),(2,4),(3,4)]
@@ -97,3 +108,16 @@ def test_public_registered_native_to_independent_cloth(tmp_path):
     with np.load(paths["assembly"],allow_pickle=False) as data:
         np.testing.assert_array_equal(data["ordinal"],[0,3])
         np.testing.assert_array_equal(data["weight"],[1.,0.])
+
+
+def test_registered_bounded_worker_keeps_lineage(tmp_path):
+    import json
+    from pathlib import Path
+    from smii.pipelines.native_acceptance import run_bounded
+    target=tmp_path/"registered-run"
+    assert run_bounded(Path(__file__),target,timeout_s=90)==0
+    checkpoint=json.loads((target/"checkpoint.json").read_text())
+    manifest=json.loads((target/"selected"/"manifest.json").read_text())
+    assert checkpoint["phase"]=="complete"
+    assert checkpoint["registered_body_transport"]==manifest["registered_body_transport"]
+    assert checkpoint["zero_weight_count"]==1
