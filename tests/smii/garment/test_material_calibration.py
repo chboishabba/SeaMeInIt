@@ -77,3 +77,58 @@ def test_public_design_consumes_measured_law_and_guard(tmp_path):
     assert evidence==fit.evidence
     output=export_selected_pattern(pattern,report,tmp_path/"calibrated")
     assert json.loads(output["manifest"].read_text())["material_calibration"]==evidence
+
+
+def thermal_coupon(i,specimen,temperature,k=.3):
+    from smii.garment.material_calibration import ThermalCouponObservation
+    from smii.garment.separator_design import thermal_face_matrix
+    xyz=np.array([[0.,0.,0.],[.1,0.,0.],[.1,.1,0.],[0.,.1,0.]])
+    f=np.array([[0,1,2],[0,2,3]])
+    t=np.array(temperature,dtype=float)
+    q=np.zeros(4)
+    for face in f:
+        np.add.at(q,face,thermal_face_matrix(xyz[face],k)@(t[face]-t[face[0]]))
+    # Net measured heat at the opposite edge clamps, not nodal sensors.
+    W=np.array([[1.,0.,0.,1.],[0.,1.,1.,0.]])
+    return ThermalCouponObservation(specimen,str(i),xyz,f,t,W,W@q,np.full(2,.001))
+
+
+def test_sheet_interval_and_holdout():
+    from smii.garment.material_calibration import calibrate_sheet
+    policy={k:POLICY[k] for k in ("material_lot","measurement_provenance","scope")}
+    a=[thermal_coupon(1,"train",[290,320,320,290]),thermal_coupon(2,"train",[320,290,290,320])]
+    b=[thermal_coupon(3,"holdout",[300,310,310,300])]
+    fit=calibrate_sheet(a,b,**policy)
+    assert fit.conductance_w_per_k==pytest.approx(.3)
+    lo,hi=fit.interval_w_per_k
+    assert lo<.3<hi and hi-lo<.0001
+    assert fit.evidence["max_holdout_residual_w"]<1e-12
+    with pytest.raises(ValueError,match="holdout"):
+        calibrate_sheet(a,[thermal_coupon(3,"holdout",[300,310,310,300],k=.4)],**policy)
+    with pytest.raises(ValueError,match="interval"):
+        calibrate_sheet([thermal_coupon(4,"train",[300]*4)],b,**policy)
+
+
+def test_joint_coupon_public_export(tmp_path):
+    from test_public_native_acceptance import build_case
+    from smii.garment.full_suit_partition import FullSuitPartitioner,export_selected_pattern
+    from smii.garment.material_calibration import calibrate_sheet
+    import json
+    a,b=family()
+    m=calibrate_membrane(a,b,**POLICY)
+    s=calibrate_sheet([thermal_coupon(1,"train",[280,340,340,280])],
+        [thermal_coupon(2,"holdout",[300,310,310,300])],
+        **{k:POLICY[k] for k in ("material_lot","measurement_provenance","scope")})
+    case=build_case(tmp_path)
+    case.pop("scope")
+    case["designs"]=[(name,m.law_for_chart,geometry) for name,_,geometry in case["designs"]]
+    case["calibrated_materials"]={name:m for name,_,_ in case["designs"]}
+    case["calibrated_sheets"]={name:s for name,_,_ in case["designs"]}
+    case["conductance_for_design"]=s.conductance_for_design
+    pattern,report=FullSuitPartitioner().partition_from_native_history(**case)
+    assert pattern is not None
+    p=report["evaluation"]["process_evaluation"]
+    assert p["material_calibration"]==m.evidence and p["thermal_calibration"]==s.evidence
+    output=export_selected_pattern(pattern,report,tmp_path/"joint_calibrated")
+    manifest=json.loads(output["manifest"].read_text())
+    assert manifest["material_calibration"]==m.evidence and manifest["thermal_calibration"]==s.evidence
