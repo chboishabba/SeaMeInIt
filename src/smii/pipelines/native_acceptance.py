@@ -155,7 +155,7 @@ def _worker(case_path,root):
         manifest=json.loads(paths["manifest"].read_text())
         if manifest["assembly_history_count"]!=len(rows):
             raise ValueError("serialized history count mismatch")
-        if authority and (_file_hash(body_path)!=authority["authorized_body_sha256"]
+        if "authorized_body_sha256" in authority and (_file_hash(body_path)!=authority["authorized_body_sha256"]
                           or _file_hash(receipt_path)!=authority["body_receipt_sha256"]):
             raise ValueError("original body authorization changed during acceptance")
         _checkpoint(root,"complete",scope=scope,archive_sha256=archive_hash,**authority,
