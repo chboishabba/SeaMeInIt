@@ -344,7 +344,9 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
                       applied_n, free_mask, fixed_k, heat_w, separator, *,
                       max_coupling_steps=20, thermal_tolerance_w=1e-8,
                       force_tolerance_n=1e-7, membrane_steps=500,
-                      lower_bound_m=None):
+                      lower_bound_m=None, body_surface=None,
+                      hinge_stiffness_j=None, preferred_hinge_angle_rad=None,
+                      shell_reference_xyz=None, surface_policy=None):
     """Staggered steady conduction and membrane solve on the SAME sewn nodes.
 
     Temperature-dependent face laws are evaluated at the actual nodal
@@ -363,6 +365,19 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
             or not np.isfinite([thermal_tolerance_w,force_tolerance_n]).all()
             or min(thermal_tolerance_w,force_tolerance_n)<=0):
         raise ValueError("invalid coupled solver policy or assembly")
+    cage=None
+    terms=()
+    if body_surface is not None:
+        from .surface_contact import compile_surface_cage
+        cage=compile_surface_cage(x,faces,body_surface[0],body_surface[1],**dict(surface_policy or {}))
+    elif surface_policy is not None:
+        raise ValueError("surface policy requires actual body surface")
+    if hinge_stiffness_j is not None:
+        from .shell_energy import HingeBending
+        if shell_reference_xyz is None and preferred_hinge_angle_rad is None:
+            raise ValueError("explicit shell rest geometry or preferred angle required")
+        terms=(HingeBending.bind(x if shell_reference_xyz is None else shell_reference_xyz,
+            faces,hinge_stiffness_j,preferred_angle_rad=preferred_hinge_angle_rad),)
     def material(t):
         return tuple(law(t[face].copy()) if callable(law) else law
                      for face,law in zip(faces,laws))
@@ -371,7 +386,8 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
     def mechanical(y,t,steps):
         return solve_membrane_equilibrium(None,faces,y,material(t),applied_n,free_mask,
             face_rest_uv=assembly["face_rest_uv"],lower_bound_m=lower_bound_m,
-            tolerance_n=force_tolerance_n,max_steps=steps)
+            tolerance_n=force_tolerance_n,max_steps=steps,surface_cage=cage,
+            stored_energy_terms=terms)
     thermal_result=thermal(x)
     history=[]
     converged=False
@@ -389,6 +405,7 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
     return {"xyz_m":x,"thermal":thermal_result,"mechanical":verified,
             "converged":converged,"coupling_residual_history":tuple(history),
             "assembly":assembly,"promotion":0,
+            "surface_cage":cage,"shell_terms":terms,
             "chart_xyz_m":tuple(x[m] for m in assembly["chart_to_assembly"]),
             "chart_temperature_k":tuple(thermal_result["temperature_k"][m]
                                         for m in assembly["chart_to_assembly"])}
