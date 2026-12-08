@@ -37,7 +37,7 @@ def _file_hash(path):
     return h.hexdigest()
 
 
-def authorize_native_body(native,body_path,receipt_path):
+def authorize_native_body(native,body_path,receipt_path,registered_transport=None):
     """Use existing final-export authorization, then exact native readback.
 
     The sampler-native topology can differ from the repaired personal body.
@@ -63,14 +63,24 @@ def authorize_native_body(native,body_path,receipt_path):
     with np.load(body_path,allow_pickle=False) as data:
         vertices=data["vertices"]
         faces=data["faces"]
+    v,f=native["neutral_vertices"],native["native_faces"]
+    registration=None
+    if registered_transport is not None:
+        from smii.meshing.registered_body_transport import RegisteredBodyTransport
+        if not isinstance(registered_transport,RegisteredBodyTransport):
+            raise ValueError("expected explicit registered body transport")
+        registered_transport.validate_native(v,f)
+        v,f=registered_transport.target_vertices,registered_transport.target_faces
+        registration=registered_transport.evidence()
     if (len(vertices)!=receipt.vertex_count or len(faces)!=receipt.face_count
-            or not np.array_equal(vertices,native["neutral_vertices"])
-            or not np.array_equal(faces,native["native_faces"])):
+            or not np.array_equal(vertices,v)
+            or not np.array_equal(faces,f)):
         raise ValueError("native neutral differs from authorized body; registered material transport required")
     if _file_hash(body_path)!=digest or _file_hash(receipt_path)!=receipt_digest:
         raise ValueError("authorized body or receipt changed during readback")
     return {"authorized_body_sha256":digest,"body_receipt_sha256":receipt_digest,
-            "body_authorization":"original promoted final-export body, exact native ordered geometry"}
+            "body_authorization":"original promoted final-export body, exact ordered target geometry",
+            "registered_body_transport":registration}
 
 
 def _worker(case_path,root):
@@ -105,7 +115,7 @@ def _worker(case_path,root):
         _checkpoint(root,phase,scope=scope,archive_sha256=archive_hash)
         native=read_native_history(archive)
         # Archive validation, not a claim of anatomical/clinical validity.
-        authority={} if body_path is None else authorize_native_body(native,body_path,receipt_path)
+        authority={} if body_path is None else authorize_native_body(native,body_path,receipt_path,case.get("registered_transport"))
         del native
         phase="whole_design"
         _checkpoint(root,phase,scope=scope,archive_sha256=archive_hash,**authority)
