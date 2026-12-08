@@ -36,7 +36,8 @@ def thermal_face_matrix(xyz, sheet_conductance_w_per_k):
 
 def solve_thermal_separator(xyz, faces, conductance, fixed_k, heat_w, separator, *,
                             seam_links=None, seam_conductance_w_per_k=None,
-                            backend='auto', max_schur_entries=1000000):
+                            backend='auto', max_schur_entries=1000000, consistent_seam=None,
+                            capacity_j_per_k=None, previous_temperature_k=None, dt_s=None):
     """Static Dirichlet conduction with actual interior elimination/reopening.
 
     fixed_k maps node to prescribed absolute temperature. heat_w is nodal
@@ -89,6 +90,34 @@ def solve_thermal_separator(xyz, faces, conductance, fixed_k, heat_w, separator,
         if value>0:
             neighbors[a].add(int(b))
             neighbors[b].add(int(a))
+    if consistent_seam is not None:
+        from .consistent_physics import ConsistentSeam
+        if not isinstance(consistent_seam,ConsistentSeam) or len(links) or consistent_seam.jump.shape[1]!=n:
+            raise ValueError("invalid consistent thermal seam")
+        M=consistent_seam.thermal_matrix().tocoo()
+        for a,b,value in zip(M.row,M.col,M.data):
+            if sparse_mode:
+                rows.append(a); cols.append(b); values.append(value)
+            else:
+                K[a,b]+=value
+        for a,b,c,d in consistent_seam.segments:
+            for u,v in ((a,c),(b,d)):
+                if u!=v:
+                    neighbors[u].add(v); neighbors[v].add(u)
+    transient=any(v is not None for v in (capacity_j_per_k,previous_temperature_k,dt_s))
+    if transient:
+        cap=np.asarray(capacity_j_per_k,dtype=float)
+        old=np.asarray(previous_temperature_k,dtype=float)
+        if (cap.shape!=(n,) or old.shape!=(n,) or not np.isfinite(cap).all()
+                or not np.isfinite(old).all() or np.any(cap<=0) or np.any(old<=0)
+                or dt_s is None or not np.isfinite(dt_s) or dt_s<=0):
+            raise ValueError("invalid transient thermal state")
+        rate=cap/dt_s
+        heat=heat+rate*old
+        if sparse_mode:
+            rows.extend(range(n)); cols.extend(range(n)); values.extend(rate)
+        else:
+            K[np.diag_indices(n)]+=rate
     # Explicit anchor reachability: a floating component is singular even
     # when numerical Cholesky happens to accept a rounded zero pivot.
     reached=set(fixed_k)
@@ -98,7 +127,7 @@ def solve_thermal_separator(xyz, faces, conductance, fixed_k, heat_w, separator,
         for j in neighbors[v]-reached:
             reached.add(j)
             pending.append(j)
-    if len(reached)!=n:
+    if not transient and len(reached)!=n:
         raise ValueError("thermal component lacks a Dirichlet anchor")
     if sparse_mode:
         K=sparse.coo_matrix((values,(rows,cols)),shape=(n,n)).tocsc()
@@ -175,6 +204,9 @@ def solve_thermal_separator(xyz, faces, conductance, fixed_k, heat_w, separator,
             "fixed_reaction_w":residual[fixed],"schur":S,
             "sheet_conductance_w_per_k":k.copy(),"thermal_backend":method,"matrix_nnz":int(K.nnz if sparse_mode else np.count_nonzero(K)),
             "seam_heat_flux_w":sk*(t[links[:,0]]-t[links[:,1]]),
+            "consistent_seam_gauss_heat_w":None if consistent_seam is None else consistent_seam.heat_flux(t),
+            "storage_rate_w":rate*(t-old) if transient else np.zeros(n),
+            "thermal_dt_s":dt_s if transient else None,
             "interior":tuple(i),"separator":tuple(b),"promotion":0}
 
 
@@ -520,7 +552,8 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
                       hinge_stiffness_j=None, preferred_hinge_angle_rad=None,
                       shell_reference_xyz=None, surface_policy=None,lagged_friction=None,
                       stitch_stiffness_n_per_m=None,seam_conductance_w_per_k=None,
-                      refinement_policy=None,thermal_solver_policy=None,metric_damping_n_per_m=None,seam_line_law=None):
+                      refinement_policy=None,thermal_solver_policy=None,metric_damping_n_per_m=None,seam_line_law=None,
+                      seam_quadrature='lumped',thermal_step=None):
     """Staggered steady conduction and membrane solve on the SAME sewn nodes.
 
     Temperature-dependent face laws are evaluated at the actual nodal
@@ -536,11 +569,20 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
     if seam_line_law is None and compliant!=(seam_conductance_w_per_k is not None):
         raise ValueError("explicit mechanical and thermal seam laws required together")
     assembly=welded_cut_incidence(domain,uv_by_chart,weld=not compliant)
+    consistent=None
+    if seam_quadrature not in ("lumped","consistent") or (seam_quadrature=="consistent" and seam_line_law is None):
+        raise ValueError("consistent seam requires measured line law")
+    if refinement_policy is not None and (seam_quadrature=="consistent" or thermal_step is not None):
+        raise ValueError("finite initializer does not yet include consistent seam or storage factors")
     if seam_line_law is not None:
         from .seam_calibration import CalibratedSeamLine
         if not isinstance(seam_line_law,CalibratedSeamLine):
             raise ValueError("expected calibrated seam line")
-        stitch_stiffness_n_per_m,seam_conductance_w_per_k=seam_line_law.coefficients(domain,uv_by_chart,assembly)
+        if seam_quadrature=='consistent':
+            from .consistent_physics import ConsistentSeam
+            consistent=ConsistentSeam.bind(domain,uv_by_chart,assembly,seam_line_law)
+        else:
+            stitch_stiffness_n_per_m,seam_conductance_w_per_k=seam_line_law.coefficients(domain,uv_by_chart,assembly)
     faces=assembly["faces"]
     x=np.array(initial_xyz,dtype=float,copy=True)
     if (x.shape!=(assembly["node_count"],3) or len(laws)!=len(faces)
@@ -584,15 +626,16 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
         terms=(hinge,)
     if compliant:
         from .shell_energy import StitchSprings
-        stitch=StitchSprings.bind(assembly["seam_node_pairs"],stitch_stiffness_n_per_m)
+        stitch=consistent if consistent is not None else StitchSprings.bind(assembly["seam_node_pairs"],stitch_stiffness_n_per_m)
         terms=terms+(stitch,)
     def material(t):
         return tuple(law(t[face].copy()) if callable(law) else law
                      for face,law in zip(faces,laws))
     def thermal(y):
         return solve_thermal_separator(y,faces,conductance,fixed_k,heat_w,separator,
-            seam_links=assembly['seam_node_pairs'] if compliant else None,
-            seam_conductance_w_per_k=seam_conductance_w_per_k,**dict(thermal_solver_policy or {}))
+            seam_links=assembly['seam_node_pairs'] if compliant and consistent is None else None,
+            seam_conductance_w_per_k=seam_conductance_w_per_k,consistent_seam=consistent,
+            **dict(thermal_solver_policy or {}),**dict(thermal_step or {}))
     def mechanical(y,t,steps):
         return solve_membrane_equilibrium(None,faces,y,material(t),applied_n,free_mask,
             face_rest_uv=assembly["face_rest_uv"],lower_bound_m=lower_bound_m,
