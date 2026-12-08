@@ -125,6 +125,7 @@ def selected_primitives(pattern,layout,*,tolerance_mm=1e-7):
         manifest.append({"chart_id":cid,"chart_affine":R.tolist(),
             "chart_translation_mm":shift.tolist(),"cut_contour_mm":cut.tolist(),
             "edge_width_mm":np.asarray(layout["edge_width_mm"][cid]).tolist(),
+            "coverage_padding_mm":float(layout.get("coverage_padding_mm",{}).get(cid,0.)),
             "chart":c.to_dict()})
     tree=STRtree(polys)
     for i,p in enumerate(polys):
