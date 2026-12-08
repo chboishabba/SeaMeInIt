@@ -10,7 +10,9 @@ from .nesting import NestingConfig,nest_charts_deterministic
 
 def compile_cut_realization(domain,uv_m,*,seam_allowance_mm,opening_allowance_mm,
                             fabric_width_mm,clearance_mm,notch_depth_mm=0.,
-                            seam_type="overlock",allowed_rotations_deg=(0,180)):
+                            seam_type="overlock",allowed_rotations_deg=(0,180),
+                            chart_grain_angles_rad=None,sheet_warp_angle_rad=None,
+                            grain_tolerance_rad=None):
     """Strict finite sewing route, with paired source-parameter notch marks.
 
     The process producer owns the declared widths, fabric and rotations.
@@ -22,6 +24,33 @@ def compile_cut_realization(domain,uv_m,*,seam_allowance_mm,opening_allowance_mm
             or notch_depth_mm>seam_allowance_mm):
         raise ValueError("invalid sewing geometry policy")
     ids=[f"derived_{i}" for i in range(len(domain.charts))]
+    rotations=None
+    grain=None
+    if any(v is not None for v in (chart_grain_angles_rad,sheet_warp_angle_rad,grain_tolerance_rad)):
+        if (chart_grain_angles_rad is None or sheet_warp_angle_rad is None or grain_tolerance_rad is None
+                or len(chart_grain_angles_rad)!=len(domain.charts)
+                or not np.isfinite([sheet_warp_angle_rad,grain_tolerance_rad]).all()
+                or not 0<=grain_tolerance_rad<np.pi/2):
+            raise ValueError('explicit chart law and sheet warp grain policy required')
+        rotations={}
+        angles={}
+        for i,values in enumerate(chart_grain_angles_rad):
+            a=np.asarray(values,dtype=float)
+            if a.shape not in ((1,),(len(domain.charts[i].faces),)) or not np.isfinite(a).all():
+                raise ValueError('invalid chart material grain roster')
+            # Undirected material axes, not oriented arrows. Every face
+            # must align with the SAME declared warp direction on the sheet.
+            allowed=[]
+            for deg in allowed_rotations_deg:
+                error=np.abs((a+np.deg2rad(deg)-sheet_warp_angle_rad+np.pi/2)%np.pi-np.pi/2)
+                if np.all(error<=grain_tolerance_rad):
+                    allowed.append(deg)
+            if not allowed:
+                return None
+            rotations[ids[i]]=tuple(allowed)
+            angles[ids[i]]=a.copy()
+        grain={'sheet_warp_angle_rad':float(sheet_warp_angle_rad),
+               'tolerance_rad':float(grain_tolerance_rad),'chart_angles_rad':angles}
     seams=ordered_cut_seams(domain,ids,allowance_mm=seam_allowance_mm,seam_type=seam_type)
     seam_edges={(cid,a,b) for pair in domain.seam_pairs.values() for cid,a,b,_ in pair}
     charts=[]
@@ -95,10 +124,11 @@ def compile_cut_realization(domain,uv_m,*,seam_allowance_mm,opening_allowance_mm
     charts=tuple(replace(c,features=tuple(features[c.chart_id])) for c in charts)
     nesting=nest_charts_deterministic(charts,NestingConfig(fabric_width_mm=fabric_width_mm,
         clearance_mm=clearance_mm,allowed_rotations_deg=tuple(allowed_rotations_deg)),
-        cut_contours_mm=contours)
+        cut_contours_mm=contours,rotations_by_chart=rotations)
     if nesting.unplaced_chart_ids or nesting.collision_count:
         return None
     return {"charts":charts,"seams":seams,"cut_contours_mm":contours,
             "edge_width_mm":widths,"notch_pairs":tuple(notch_pairs),"nesting":nesting,
+            "grain_policy":grain,
             "fabric_area_m2":nesting.fabric_width_mm*nesting.fabric_length_mm/1e6,
             "promotion":0}
