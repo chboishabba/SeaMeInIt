@@ -49,7 +49,8 @@ class TangentialReturn:
             if old.shape!=anchor.shape or active.shape!=(n,) or not np.isfinite(old).all():
                 raise ValueError('invalid predecessor friction state')
             keep=active & (N>0)
-            anchor[keep]=old[keep]
+            from .friction_transport import transport_predecessor
+            anchor=transport_predecessor(b,f,ids,previous,N,anchor)
         for z in (origins,axes,anchor,k,N,m):
             z.setflags(write=False)
         return cls(origins,axes,anchor,k,N,m)
