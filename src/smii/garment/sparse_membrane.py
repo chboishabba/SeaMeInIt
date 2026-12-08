@@ -46,16 +46,16 @@ def membrane_metric(rest_uv,faces,xyz,law):
     return result
 
 
-def stitch_metric(node_count,terms):
+def stitch_metric(node_count,terms,xyz=None):
     """Exact PSD Hessian of actual paired zero-gap spring energies."""
     from .shell_energy import StitchSprings
     from .consistent_physics import ConsistentSeam
     H=sparse.csc_matrix((3*node_count,3*node_count))
     for term in terms:
-        if hasattr(term,'mechanical_metric'):
-            H=H+term.mechanical_metric()
+        if hasattr(term,'tangent_metric'):
+            H=H+term.tangent_metric(xyz)
             continue
-        if isinstance(term,ConsistentSeam):
+        if hasattr(term,'mechanical_metric'):
             H=H+term.mechanical_metric()
             continue
         if not isinstance(term,StitchSprings):
@@ -80,7 +80,7 @@ def metric_direction(rest_uv,faces,xyz,law,force,free,*,damping_n_per_m,stored_e
         raise ValueError('invalid sparse free-force domain')
     mask=free.ravel()
     rhs=np.asarray(force,dtype=float).ravel()[mask]
-    H=membrane_metric(rest_uv,faces,xyz,law)+stitch_metric(len(xyz),stored_energy_terms)
+    H=membrane_metric(rest_uv,faces,xyz,law)+stitch_metric(len(xyz),stored_energy_terms,xyz)
     H=H[mask,:][:,mask]+damping_n_per_m*sparse.eye(mask.sum(),format="csc")
     v=spsolve(H,rhs)
     if not np.isfinite(v).all() or (np.any(rhs!=0.) and rhs@v<=0.):
