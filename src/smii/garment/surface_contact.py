@@ -253,6 +253,8 @@ def swept_mesh_clearance(cloth_start,cloth_end,cloth_faces,body_start,body_end,b
             or type(max_pairs) is not int or max_pairs<1
             or type(max_depth) is not int or not 0<=max_depth<=20):
         raise ValueError("invalid swept mesh budget")
+    if np.shape(cloth_start)!=np.shape(cloth_end) or np.shape(body_start)!=np.shape(body_end):
+        raise ValueError("swept carrier identity changed")
     cf=np.asarray(cloth_faces)
     a0,a1=triangles(cloth_start,cf),triangles(cloth_end,cf)
     b0,b1=triangles(body_start,body_faces),triangles(body_end,body_faces)
@@ -269,8 +271,10 @@ def swept_mesh_clearance(cloth_start,cloth_end,cloth_faces,body_start,body_end,b
     def check(c,d,r,s,p0,p1,q0,q1,kind):
         nonlocal checked
         tree=cKDTree(d)
+        max_extent=float(np.max(np.abs(d)))
         for i,x in enumerate(c):
             radius=r[i]+float(s.max())+clearance_m
+            radius+=1e-12*max(1.,radius,float(np.linalg.norm(x)),max_extent)
             for j in sorted(tree.query_ball_point(x,np.nextafter(radius,np.inf))):
                 if kind=="self" and (j>=i or set(cf[i])&set(cf[j])):
                     continue
