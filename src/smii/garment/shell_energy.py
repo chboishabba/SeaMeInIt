@@ -124,3 +124,49 @@ class StitchSprings:
         np.add.at(out,self.pairs[:,0],f)
         np.add.at(out,self.pairs[:,1],-f)
         return float(.5*np.sum(f*d)),out
+
+
+@dataclass(frozen=True)
+class LaggedFriction:
+    """One regularized incremental sliding potential with supplied lagged load.
+
+    The reference follows the independently known obstacle motion.
+    This is not an exact static stick law, and contact opening requires
+    the caller to refresh/remove the lagged capacity.
+    """
+    reference_xyz: np.ndarray
+    normals: np.ndarray
+    capacity_n: np.ndarray
+    smoothing_m: float
+
+    @classmethod
+    def bind(cls,reference_xyz,normals,normal_load_n,mu,*,smoothing_m):
+        x=np.array(reference_xyz,dtype=float,copy=True)
+        n=np.array(normals,dtype=float,copy=True)
+        l=np.asarray(normal_load_n,dtype=float)
+        friction=np.broadcast_to(np.asarray(mu,dtype=float),(len(x),))
+        if (x.ndim!=2 or x.shape[1]!=3 or not len(x) or n.shape!=x.shape
+                or l.shape!=(len(x),) or not all(np.isfinite(a).all() for a in (x,n,l,friction))
+                or np.any(l<0) or np.any(friction<0)
+                or not np.isfinite(smoothing_m) or smoothing_m<=0
+                or not np.allclose(np.linalg.norm(n,axis=1),1.,rtol=0,atol=1e-10)):
+            raise ValueError("invalid declared lagged friction state")
+        cap=l*friction
+        if not np.isfinite(cap).all():
+            raise ValueError("nonfinite friction capacity")
+        for a in (x,n,cap):
+            a.setflags(write=False)
+        return cls(x,n,cap,float(smoothing_m))
+
+    def response(self,xyz):
+        x=np.asarray(xyz,dtype=float)
+        if x.shape!=self.reference_xyz.shape or not np.isfinite(x).all():
+            raise ValueError("invalid sliding geometry")
+        d=x-self.reference_xyz
+        t=d-(d*self.normals).sum(axis=1)[:,None]*self.normals
+        s=np.sqrt(np.sum(t*t,axis=1)+self.smoothing_m**2)
+        force=-self.capacity_n[:,None]*t/s[:,None]
+        energy=float(self.capacity_n@(s-self.smoothing_m))
+        if not np.isfinite(energy) or not np.isfinite(force).all():
+            raise ValueError("nonfinite friction response")
+        return energy,force
