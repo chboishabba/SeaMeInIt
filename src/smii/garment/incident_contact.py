@@ -8,7 +8,7 @@ import numpy as np
 from scipy.optimize import linprog
 
 
-def incident_pair_clearance(a0,a1,b0,b1,ids_a,ids_b,*,max_depth=12,tolerance_m=1e-10):
+def incident_pair_clearance(a0,a1,b0,b1,ids_a,ids_b,*,max_depth=12,tolerance_m=1e-10,max_intervals=4096):
     """Only the declared common vertices/edge may touch the separating plane.
 
     For split sewn nodes the plane passes through midpoint addresses. Every
@@ -23,7 +23,8 @@ def incident_pair_clearance(a0,a1,b0,b1,ids_a,ids_b,*,max_depth=12,tolerance_m=1
     if (any(q.shape!=(3,3) or not np.isfinite(q).all() for q in (a0,a1,b0,b1))
             or len(ia)!=3 or len(ib)!=3 or len(set(ia))!=3 or len(set(ib))!=3
             or len(common) not in (1,2) or type(max_depth) is not int or not 0<=max_depth<=20
-            or not np.isfinite(tolerance_m) or tolerance_m<=0):
+            or not np.isfinite(tolerance_m) or tolerance_m<=0
+            or type(max_intervals) is not int or max_intervals<1):
         return False
     indices=[(ia.index(k),ib.index(k)) for k in common]
     free=np.array([k not in common for k in ia+ib])
@@ -42,6 +43,22 @@ def incident_pair_clearance(a0,a1,b0,b1,ids_a,ids_b,*,max_depth=12,tolerance_m=1
         scale=np.max(np.linalg.norm(d,axis=1))
         if scale<=0 or not np.isfinite(scale):
             return None
+        # Cheap geometric witness for ordinary well-separated fans.
+        rays=d[free].copy()
+        if edge is not None:
+            ee=edge@edge
+            if ee<=tolerance_m**2:
+                return None
+            rays-=((rays@edge)/ee)[:,None]*edge
+        lengths=np.linalg.norm(rays,axis=1)
+        if np.all(lengths>tolerance_m):
+            guess=(rays/lengths[:,None]).sum(axis=0)
+            norm=np.linalg.norm(guess)
+            if norm>1e-12:
+                guess/=norm
+                if np.all(d[free]@guess>tolerance_m):
+                    if np.all(d[~free]@guess>=-tolerance_m):
+                        return guess
         # Solve a tiny bounded LP only for a separating witness, not for
         # collision classification. The interval test below is controlling.
         A=np.column_stack((-d/scale,free.astype(float)))
@@ -85,7 +102,12 @@ def incident_pair_clearance(a0,a1,b0,b1,ids_a,ids_b,*,max_depth=12,tolerance_m=1
         # corners need actual nonnegative coefficients (no negative slack).
         return bool(np.all(coeff[:,free]>tolerance_m*scale)
                     and np.all(coeff[:,~free & ~coincident]>=0.))
+    remaining=max_intervals
     def recurse(a,c,b,d,depth):
+        nonlocal remaining
+        remaining-=1
+        if remaining<0:
+            return False
         am=(a+c)/2; bm=(b+d)/2
         n=witness(am,bm)
         if n is None:
