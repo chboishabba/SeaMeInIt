@@ -25,7 +25,8 @@ def separating_axis(a,b):
         for j,q in enumerate(b):
             axes.append(p-q)
             e=be[j]
-            axes.append(p-q-e*np.clip((p-q)@e/(e@e),0.,1.))
+            if e@e>0:
+                axes.append(p-q-e*np.clip((p-q)@e/(e@e),0.,1.))
     for p in b:
         for j,q in enumerate(a):
             e=ae[j]
@@ -66,10 +67,13 @@ class SurfaceCage:
         A=self.matrix[:,mask]
         rhs=self.offset-self.matrix[:,~mask]@origin[~mask]
         lo=np.asarray(lower).ravel()[mask]
-        constraints=LinearConstraint(A,rhs,np.inf)
+        movable=np.any(A!=0.,axis=1)
+        if np.any(rhs[~movable]>self.numerical_slack_m):
+            raise ValueError("fixed nodes violate surface cage")
+        constraints=LinearConstraint(A[movable],rhs[movable],np.inf) if np.any(movable) else None
         result=minimize(lambda z:.5*np.sum((z-target)**2),origin[mask],
             jac=lambda z:z-target,bounds=list(zip(lo,np.full(len(lo),np.inf))),
-            constraints=[constraints],method="SLSQP",
+            constraints=[] if constraints is None else [constraints],method="SLSQP",
             options={"ftol":1e-13,"maxiter":150})
         x=origin.copy()
         x[mask]=result.x
@@ -99,7 +103,9 @@ class SurfaceCage:
         reaction=np.zeros(3*self.node_count)
         multipliers=np.zeros(len(rows))
         if len(rows):
-            multipliers,_=nnls(rows[:,mask].T,-net.ravel()[mask])
+            movable=np.any(rows[:,mask]!=0.,axis=1)
+            if np.any(movable):
+                multipliers[movable],_=nnls(rows[movable][:,mask].T,-net.ravel()[mask])
             reaction=rows.T@multipliers
         return reaction.reshape(x.shape),{
             "active_surface_rows":active,
@@ -110,7 +116,7 @@ class SurfaceCage:
 
 def compile_surface_cage(cloth_xyz,cloth_faces,body_xyz,body_faces,*,
                          clearance_m, numerical_slack_m=1e-10,max_pairs=4096,
-                         self_contact=True):
+                         self_contact=True,max_matrix_entries=10_000_000):
     """One conservative whole-domain branch of contact geometry.
 
     Every cloth/body pair and nonincident cloth/cloth pair is constrained.
@@ -129,6 +135,9 @@ def compile_surface_cage(cloth_xyz,cloth_faces,body_xyz,body_faces,*,
     count=len(a)*len(b)+(len(a)*(len(a)-1)//2 if self_contact else 0)
     if count>max_pairs:
         raise ValueError("surface contact pair budget exceeded")
+    if (type(max_matrix_entries) is not int or max_matrix_entries<1
+            or 9*count*x.size>max_matrix_entries):
+        raise ValueError("surface contact matrix budget exceeded")
     rows=[]
     offsets=[]
     def axis(p,q):
