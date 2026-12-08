@@ -238,6 +238,8 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
         cfg=dict(friction_history)
         count=len(bound[0].xyz_m)
         face_ids=np.array(cfg.pop("body_face_ids"),copy=True)
+        if face_ids.shape==(count,):
+            face_ids=np.broadcast_to(face_ids,(len(bound),count)).copy()
         stiffness=np.array(cfg.pop("stiffness_n_per_m"),dtype=float,copy=True)
         mu=np.array(cfg.pop("mu"),dtype=float,copy=True)
         reaction_tol=float(cfg.pop("reaction_tolerance_n"))
@@ -250,7 +252,7 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
                 or type(reaction_budget) is not int or reaction_budget<1
                 or not np.isfinite(relaxation) or not 0<relaxation<=1
                 or not policy.get("surface_policy") or
-                face_ids.shape!=(count,) or face_ids.dtype.kind not in "iu" or np.any(face_ids<0)
+                face_ids.shape!=(len(bound),count) or face_ids.dtype.kind not in "iu" or np.any(face_ids<0)
                 or stiffness.shape!=(count,) or mu.shape!=(count,)
                 or not np.isfinite(stiffness).all() or not np.isfinite(mu).all()
                 or np.any(stiffness<=0) or np.any(mu<0)
@@ -337,6 +339,7 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
         energy=[]
         dissipated=[]
         for step_index,row in enumerate(bound):
+            current_faces=None if friction_steps is None else face_ids[step_index,order]
             src=row.source
             fixed={i:src["fixed_k"][int(v)] for i,v in enumerate(order) if int(v) in src["fixed_k"]}
             separator=[i for i,v in enumerate(order) if int(v) in src["separator"]]
@@ -365,7 +368,7 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
                     if friction_steps is not None:
                         from .friction_history import TangentialReturn
                         body,bf=src["body_surface"]
-                        tangential=TangentialReturn.bind(body,bf,face_ids[order],row.xyz_m[order],
+                        tangential=TangentialReturn.bind(body,bf,current_faces,row.xyz_m[order],
                             transfer.distribute(stiffness),normal_guess,mu[order],previous_friction)
                     result=solve_coupled_cut(domain,uv,row.xyz_m[order],laws,conductivity,
                         applied,src["free_mask"][order],fixed,heat,separator,
@@ -378,11 +381,17 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
                         break
                     balance=result["mechanical"]["balance"]
                     actual=tangential.normal_reactions(result["xyz_m"],result["surface_cage"],balance,
-                        face_ids[order],tolerance_n=reaction_tol)
+                        current_faces,tolerance_n=reaction_tol)
                     if (np.all(np.abs(actual-normal_guess)<=reaction_tol)
                             and np.array_equal(actual>0,normal_guess>0)):
-                        previous_friction=tangential.state(result["xyz_m"])
-                        previous_friction["body_face_ids"]=face_ids[order].copy()
+                        state=tangential.state(result["xyz_m"])
+                        from .friction_transport import verify_crossing,frame_body_reaction
+                        verify_crossing(body,bf,current_faces,previous_friction,state)
+                        state["body_tangential_reaction_n"]=frame_body_reaction(body,bf,current_faces,result["xyz_m"],tangential)
+                        result["friction_body_xyz_m"]=body.copy()
+                        result["friction_body_faces"]=bf.copy()
+                        previous_friction=state
+                        previous_friction["body_face_ids"]=current_faces.copy()
                         previous_friction["actual_normal_reaction_n"]=actual
                         previous_friction["reaction_tolerance_n"]=reaction_tol
                         previous_friction["reaction_iterations"]=reaction_iteration+1
@@ -449,7 +458,7 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
                 "seam_calibration":None if seam_line is None else deepcopy(seam_line.evidence),
                 "seam_quadrature":policy.get("seam_quadrature","lumped") if seam_line is not None else None,
                 "incident_guard":bool((policy.get("surface_policy") or {}).get("incident_guard",False)),
-                "friction_scope":None if friction_steps is None else f"fixed body-face rate-independent return map, {normal_mode} normal load checked against cage",
+                "friction_scope":None if friction_steps is None else f"declared adjacent body-face rate-independent return map, {normal_mode} normal load checked against cage",
                 "history_energy_j":tuple(energy),"history_dissipation_j":tuple(dissipated),"histories":tuple(reports),"promotion":0}
     return evaluate
 
