@@ -56,3 +56,93 @@ def write_native_history(path, neutral_vertices, native_faces, rows, rejected,
         if tmp is not None and os.path.exists(tmp):
             os.unlink(tmp)
     return target
+
+
+def read_native_history(path):
+    """Read exact native geometry and sample roster without pickle."""
+    with np.load(path,allow_pickle=False) as payload:
+        a={key:payload[key].copy() for key in payload.files}
+    meta=json.loads(str(a.pop("metadata_json")))
+    if meta.get("schema")!="smii.native_rom_history.v1" or meta.get("promotion")!=0:
+        raise ValueError("invalid native history schema")
+    v,f=a["neutral_vertices"],a["native_faces"]
+    if not frame(triangles(v,f))[-1].all():
+        raise ValueError("singular native history reference")
+    ids=a["ordinal"]
+    n=len(ids)
+    rejected=meta["rejected"]
+    dropped=[row["ordinal"] for row in rejected]
+    if (not n or ids.shape!=(n,) or ids.dtype.kind not in "iu"
+            or len(set(ids))!=n or any(type(i) is not int for i in dropped)
+            or len(set(dropped))!=len(dropped) or set(ids)&set(dropped)
+            or set(ids)|set(dropped)!=set(range(meta["total_samples"]))
+            or a["pose_id"].shape!=(n,) or a["pose_id"].dtype.kind!="U"
+            or a["weight"].shape!=(n,) or np.any(a["weight"]<0)
+            or a["posed_vertices"].shape!=(n,*v.shape)
+            or a["seam_sensitivity"].shape!=(n,len(v))
+            or not all(np.isfinite(a[key]).all() for key in
+                       ("weight","posed_vertices","seam_sensitivity"))):
+        raise ValueError("invalid native history roster or arrays")
+    for value in a.values():
+        value.setflags(write=False)
+    return {**a,"meta":meta}
+
+
+def aggregate_native_history(path, projector, *, required_fields,
+                             demand_provider, observations_provider, gate):
+    """Recover original ordinals after native legality and original PDA gating.
+
+    Demand and gate observations must be supplied independently. The native
+    kinematic proxy is a named input, never silently treated as N/m, Pa or K.
+    Returns original RomAggregation with original source ordinals plus actual
+    uncompressed body histories suitable for the independent cloth adapter.
+    """
+    from dataclasses import replace
+    from .aggregation import RomSample, aggregate_fields, RejectionReason
+    from ..garment.history_physics import carrier_digest
+    fields=tuple(required_fields)
+    if (not fields or len(set(fields))!=len(fields) or gate is None
+            or not callable(demand_provider) or not callable(observations_provider)):
+        raise ValueError("explicit physical demand, observations and admission gate required")
+    bundle=read_native_history(path)
+    v,f=bundle["neutral_vertices"],bundle["native_faces"]
+    if (projector.basis.vertices is None
+            or not np.array_equal(projector.basis.vertices,v)
+            or projector.vertex_count!=len(v)):
+        raise ValueError("basis is not bound to native reference vertices")
+    ids=bundle["ordinal"]
+    samples=[]
+    actual=[]
+    digest=carrier_digest(v,f)
+    for ordinal,pid,weight,pose,proxy in zip(ids,bundle["pose_id"],bundle["weight"],
+            bundle["posed_vertices"],bundle["seam_sensitivity"]):
+        key=(int(ordinal),str(pid))
+        raw=demand_provider(key,pose.copy(),proxy.copy())
+        if set(raw)!=set(fields):
+            raise ValueError("demand provider did not supply every required field")
+        demand={field:np.array(raw[field],dtype=float,copy=True) for field in fields}
+        fits={field:projector.fit_field(value) for field,value in demand.items()}
+        obs=observations_provider(key,pose.copy())
+        samples.append(RomSample(key[1],{field:fit["coefficients"] for field,fit in fits.items()},
+                           observations=obs,weight=float(weight)))
+        actual.append({"source_carrier_sha256":digest,"xyz_m":pose.copy(),"demand":demand})
+    # Existing original gate and reduction own this admission, not the reader.
+    a=aggregate_fields(samples,projector,field_keys=fields,gate=gate)
+    terms={field:tuple(replace(term,ordinal=int(ids[term.ordinal])) for term in ts)
+           for field,ts in a.movement_terms.items()}
+    rejected=tuple((int(ids[i]),pid,reasons) for i,pid,reasons in a.rejected_movements)
+    native=tuple((row["ordinal"],str(row["pose_id"]),(str(row["reason"]),))
+                 for row in bundle["meta"]["rejected"])
+    total=bundle["meta"]["total_samples"]
+    reasons=a.rejection_report.reasons
+    if native:
+        reasons=tuple(reasons)+(RejectionReason("sampler_legality_filter",
+            "Rejected by native sampler legality filter","error",len(native)),)
+    rr=replace(a.rejection_report,total_samples=total,rejected_samples=total-a.sample_count,
+               rejection_rate=(total-a.sample_count)/total,reasons=reasons)
+    result=replace(a,total_samples=total,rejection_report=rr,movement_terms=terms,
+                   rejected_movements=tuple(sorted(native+rejected)))
+    by_original={int(i):row for i,row in zip(ids,actual)}
+    histories={(t.ordinal,t.pose_id):by_original[t.ordinal] for t in terms[fields[0]]}
+    return {"aggregation":result,"body_histories":histories,"reference_vertices":v,
+            "reference_faces":f,"native_metadata":bundle["meta"],"promotion":0}
