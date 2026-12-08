@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Sequence
 
 import numpy as np
-from shapely.geometry import box
+from shapely.geometry import box, Polygon
 
 from smii.garment.pattern_model import PatternChart
 from .allowances import compute_seam_allowance_offset
@@ -31,6 +31,8 @@ class Placement:
     mirrored: bool
     bounds_mm: tuple[float, float, float, float]  # (min_x, min_y, max_x, max_y)
     offset_contour_mm: np.ndarray  # Shifted to placed coordinate
+    chart_affine: np.ndarray | None = None
+    chart_translation_mm: np.ndarray | None = None
 
 
 @dataclass(frozen=True)
@@ -46,6 +48,7 @@ class NestingResult:
 def nest_charts_deterministic(
     charts: Sequence[PatternChart],
     config: NestingConfig | None = None,
+    *, cut_contours_mm=None,
 ) -> NestingResult:
     """Pack pattern charts onto a continuous fabric roll using deterministic shelf packing."""
     cfg = config or NestingConfig()
@@ -53,49 +56,40 @@ def nest_charts_deterministic(
     clearance = cfg.clearance_mm
     allowance = cfg.allowance_mm
 
-    # Extract cut outline (with seam allowance) for each chart
-    chart_data = []
-    total_chart_area = 0.0
-
+    if (not np.isfinite([fabric_w,clearance,allowance]).all()
+            or fabric_w<=0 or min(clearance,allowance)<0 or not cfg.allowed_rotations_deg
+            or any(not np.isfinite(a) for a in cfg.allowed_rotations_deg)):
+        raise ValueError("invalid nesting policy")
+    if cut_contours_mm is not None and set(cut_contours_mm)!={c.chart_id for c in charts}:
+        raise ValueError("strict cut contours must cover actual charts")
+    chart_data=[]
+    unplaced=[]
+    total_chart_area=0.
     for chart in charts:
-        if len(chart.boundary_loops) > 0 and len(chart.uv_mm) > 0:
-            loop_indices = chart.boundary_loops[0]
-            pts = chart.uv_mm[loop_indices]
-            try:
-                cut_pts = compute_seam_allowance_offset(pts, allowance)
-            except Exception:
-                cut_pts = pts
-        else:
-            cut_pts = chart.uv_mm
-
-        min_x, min_y = float(cut_pts[:, 0].min()), float(cut_pts[:, 1].min())
-        max_x, max_y = float(cut_pts[:, 0].max()), float(cut_pts[:, 1].max())
-        w = max(max_x - min_x, 10.0)
-        h = max(max_y - min_y, 10.0)
-
-        # Normalize piece origin to (0, 0)
-        norm_pts = cut_pts.copy()
-        norm_pts[:, 0] -= min_x
-        norm_pts[:, 1] -= min_y
-
-        # Approximate piece area via shoelace formula
-        area = 0.5 * abs(
-            float(
-                np.dot(norm_pts[:, 0], np.roll(norm_pts[:, 1], 1))
-                - np.dot(norm_pts[:, 1], np.roll(norm_pts[:, 0], 1))
-            )
-        )
-        total_chart_area += area
-
-        chart_data.append(
-            {
-                "chart": chart,
-                "norm_pts": norm_pts,
-                "width": w,
-                "height": h,
-                "area": area,
-            }
-        )
+        if len(chart.boundary_loops)!=1:
+            raise ValueError("nesting requires explicit single disk outline")
+        pts=chart.uv_mm[chart.boundary_loops[0]]
+        cut_pts=(compute_seam_allowance_offset(pts,allowance)
+                 if cut_contours_mm is None else np.asarray(cut_contours_mm[chart.chart_id],dtype=float))
+        poly=Polygon(cut_pts)
+        if (not poly.is_valid or poly.area<=0 or not poly.covers(Polygon(pts))):
+            raise ValueError("invalid or incomplete cut contour")
+        options=[]
+        for angle in cfg.allowed_rotations_deg:
+            r=np.deg2rad(angle)
+            affine=np.array([[np.cos(r),-np.sin(r)],[np.sin(r),np.cos(r)]])
+            transformed=cut_pts@affine.T
+            origin=transformed.min(axis=0)
+            w,h=np.ptp(transformed,axis=0)
+            if w+2*clearance<=fabric_w:
+                options.append((h,w,abs(angle),angle,affine,origin,transformed-origin))
+        if not options:
+            unplaced.append(chart.chart_id)
+            continue
+        h,w,_,angle,affine,origin,normalized=min(options,key=lambda row:row[:4])
+        total_chart_area+=poly.area
+        chart_data.append({"chart":chart,"norm_pts":normalized,"width":w,"height":h,
+                           "affine":affine,"origin":origin,"angle":angle})
 
     # Sort descending by height for optimal shelf packing
     sorted_items = sorted(chart_data, key=lambda item: item["height"], reverse=True)
@@ -104,7 +98,6 @@ def nest_charts_deterministic(
     curr_y = clearance
     shelf_height = 0.0
     placements: list[Placement] = []
-    unplaced: list[str] = []
 
     for item in sorted_items:
         w = item["width"]
@@ -137,10 +130,12 @@ def nest_charts_deterministic(
                 chart_id=cid,
                 x_mm=curr_x,
                 y_mm=curr_y,
-                rotation_deg=0,
+                rotation_deg=item["angle"],
                 mirrored=False,
                 bounds_mm=(p_min_x, p_min_y, p_max_x, p_max_y),
                 offset_contour_mm=placed_pts,
+                chart_affine=item["affine"],
+                chart_translation_mm=np.array([curr_x,curr_y])-item["origin"],
             )
         )
 
