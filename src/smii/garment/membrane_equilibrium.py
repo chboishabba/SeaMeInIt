@@ -119,7 +119,8 @@ def solve_membrane_equilibrium(uv, faces, initial_xyz, law, applied_n, free_mask
             from .sparse_membrane import metric_direction
             try:
                 direction=metric_direction(np.asarray(uv)[faces] if rest is None else rest,
-                    faces,x,law,force,free,damping_n_per_m=metric_damping_n_per_m)
+                    faces,x,law,force,free,damping_n_per_m=metric_damping_n_per_m,
+                    stored_energy_terms=stored_energy_terms)
                 directions.append((direction,True))
             except (ValueError,RuntimeError,np.linalg.LinAlgError):
                 pass
