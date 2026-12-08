@@ -205,6 +205,12 @@ class FullSuitPartitioner:
                           lambda *args: assembled_evaluate(material_id,*args)))
 
         def evaluate(domain):
+            from .seam_topology import ordered_cut_seams
+            try:
+                ordered_cut_seams(domain,[f"derived_{i}" for i in range(len(domain.charts))],
+                    allowance_mm=self.config.allowance_mm,seam_type=self.config.seam_type)
+            except ValueError:
+                return None
             result = evaluate_domain(domain,motions,weights,law_for_chart,**policy)
             if result is None or process_evaluate is None:
                 return result
@@ -252,6 +258,16 @@ class FullSuitPartitioner:
         for e,rows in incidence(tri).items():
             if len(rows)==1:
                 boundaries[f"opening_{e[0]}_{e[1]}"] = BoundaryKind.OPENING
+        strict=result.get("process_evaluation",{}).get("strict_cut_realization")
+        if strict is not None:
+            if tuple(c.chart_id for c in strict["charts"])!=tuple(c.chart_id for c in charts):
+                raise ValueError("selected process chart identity changed")
+            for a,b in zip(strict["charts"],charts):
+                if (not np.array_equal(a.uv_mm,b.uv_mm) or not np.array_equal(a.local_faces,b.local_faces)
+                        or not np.array_equal(a.source_vertex_ids,b.source_vertex_ids)):
+                    raise ValueError("selected process geometry changed")
+            charts=list(strict["charts"])
+            seams=strict["seams"]
         pattern = FullSuitPattern(_compute_mesh_sha256(xyz,tri),tuple(regions),
                                   tuple(charts),tuple(seams),boundaries)
         return pattern, {"promotion":0,"selected_cut":key[1],
@@ -318,7 +334,7 @@ class FullSuitPartitioner:
     def partition_from_rom_histories(self, vertices, faces, aggregation, projector,
             source_histories, required_fields, cuts, forbidden_edges, designs, *,
             history_gate, seam_weight_j_per_m, max_relative_seam_mismatch,
-            process_evaluate, conductance_for_design, solver_policy=None, cut_generation=None):
+            process_evaluate, conductance_for_design, solver_policy=None, cut_generation=None, manufacturing_policy=None):
         """Use admitted original ROM identities and coupled physics before selection.
 
         The source history producer supplies explicitly source-addressed cloth
@@ -354,6 +370,29 @@ class FullSuitPartitioner:
                 return None,{"promotion":0,"blocker":"no_generated_disk_candidate"}
         elif cut_generation is not None:
             raise ValueError("choose supplied cuts or generated whole-domain family")
+        if manufacturing_policy is not None:
+            from ..manufacturing.cut_realization import compile_cut_realization
+            mp=dict(manufacturing_policy)
+            rate=float(mp.pop("fabric_cost_j_per_m2"))
+            if not np.isfinite(rate) or rate<0:
+                raise ValueError("invalid fabric area objective rate")
+            original_process=process_evaluate
+            def process_evaluate(name,domain,result):
+                try:
+                    layout=compile_cut_realization(domain,result["uv_m"],
+                        seam_allowance_mm=self.config.allowance_mm,seam_type=self.config.seam_type,**mp)
+                except ValueError:
+                    return None
+                if layout is None:
+                    return None
+                physical_process=original_process(name,domain,{**result,"strict_cut_realization":deepcopy(layout)})
+                if physical_process is None:
+                    return None
+                base=float(physical_process["objective_cost_j"])
+                if not np.isfinite(base) or base<0:
+                    raise ValueError("invalid physical process objective")
+                return {**physical_process,"objective_cost_j":base+rate*layout["fabric_area_m2"],
+                    "strict_cut_realization":layout}
         evaluate=history_evaluator(bound,history_gate,conductance_for_design,solver_policy)
         pattern,report=self.partition_from_design_candidates(
             vertices,faces,[row.xyz_m for row in bound],
