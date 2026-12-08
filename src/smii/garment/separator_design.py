@@ -173,7 +173,7 @@ def solve_thermal_separator(xyz, faces, conductance, fixed_k, heat_w, separator,
     residual=K@t-heat
     return {"temperature_k":t,"free_residual_w":residual[free],
             "fixed_reaction_w":residual[fixed],"schur":S,
-            "thermal_backend":method,"matrix_nnz":int(K.nnz if sparse_mode else np.count_nonzero(K)),
+            "sheet_conductance_w_per_k":k.copy(),"thermal_backend":method,"matrix_nnz":int(K.nnz if sparse_mode else np.count_nonzero(K)),
             "seam_heat_flux_w":sk*(t[links[:,0]]-t[links[:,1]]),
             "interior":tuple(i),"separator":tuple(b),"promotion":0}
 
