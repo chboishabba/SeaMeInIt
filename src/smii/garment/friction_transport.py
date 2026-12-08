@@ -51,7 +51,8 @@ def transport_predecessor(body,faces,ids,previous,normal_load,seed_local):
     keep=(np.asarray(previous['normal_load_n'])>0)&(normal_load>0)
     old=np.asarray(previous['plastic_after_m'])
     old_ids=np.asarray(previous.get('body_face_ids',ids))
-    if old.shape!=out.shape or old_ids.shape!=ids.shape or not np.isfinite(old).all():
+    if (old.shape!=out.shape or old_ids.shape!=ids.shape or old_ids.dtype.kind not in 'iu'
+            or np.any(old_ids<0) or np.any(old_ids>=len(faces)) or not np.isfinite(old).all()):
         raise ValueError('invalid predecessor friction address')
     for i in np.flatnonzero(keep):
         if old_ids[i]==ids[i]:
