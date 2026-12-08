@@ -357,7 +357,7 @@ class FullSuitPartitioner:
     def partition_from_body_histories(self, body_vertices, body_faces,
             cloth_vertices, cloth_faces, correspondence, aggregation, projector,
             body_histories, required_fields, boundary_conditions, cuts,
-            forbidden_edges, designs, *, reference_tolerance_m, **policy):
+            forbidden_edges, designs, *, reference_tolerance_m, common_refinement=None, **policy):
         """Independent body -> cloth source producer -> existing physical search.
 
         Body-to-cloth anchors are explicit and may be many-to-one. The
@@ -367,7 +367,8 @@ class FullSuitPartitioner:
         from .body_history_source import produce_cloth_histories
         source=produce_cloth_histories(body_vertices,body_faces,cloth_vertices,
             cloth_faces,correspondence,aggregation,projector,body_histories,
-            required_fields,boundary_conditions,reference_tolerance_m=reference_tolerance_m)
+            required_fields,boundary_conditions,reference_tolerance_m=reference_tolerance_m,
+            common_refinement=common_refinement)
         pattern,report=self.partition_from_rom_histories(cloth_vertices,cloth_faces,
             source["aggregation"],source["projector"],source["source_histories"],
             required_fields,cuts,forbidden_edges,designs,**policy)
@@ -375,7 +376,8 @@ class FullSuitPartitioner:
             "body_basis_sha256":source["body_basis_sha256"],
             "boundary_provenance":source["boundary_provenance"],
             "body_cloth_correspondence":source["correspondence"],
-            "demand_scope":source["demand_scope"]}
+            "demand_scope":source["demand_scope"],
+            "common_refinement":source["common_refinement"]}
 
 
 def save_full_suit_pattern(
