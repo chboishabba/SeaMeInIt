@@ -385,6 +385,7 @@ def write_selected_layout(pattern,report,output_dir,*,tolerance_mm=1e-7):
             "thermal_calibration":thermal_calibration,
             "seam_calibration":None if physical is None else physical.get("seam_calibration"),
             "seam_quadrature":None if physical is None else physical.get("seam_quadrature"),
+            "incident_guard":False if physical is None else physical.get("incident_guard",False),
             "coordinate_system":"Cartesian sheet; SVG y=height-y",
             "sheet_mm":[geometry["width_mm"],geometry["height_mm"]],
             "grain_scope":geometry["grain_scope"],"grain_policy":grain_record,
