@@ -193,10 +193,18 @@ def equilibrium_residual(internal_n, applied_n, free_mask):
             "max_free_component_n":float(np.max(np.abs(net[free]))) if np.any(free) else None}
 
 
+class ObjectiveBoundPruned(ValueError):
+    """Actual outer score floor is strictly worse than an admitted incumbent."""
+    def __init__(self, floor_j, ceiling_j):
+        self.floor_j=float(floor_j)
+        self.ceiling_j=float(ceiling_j)
+        super().__init__(f"objective_floor:{self.floor_j:.17g}>{self.ceiling_j:.17g}")
+
+
 def evaluate_domain(domain: CutDomain, motions, weights, law_for_chart,
                     *, seam_weight_j_per_m, max_relative_seam_mismatch,
                     chart_geometry=None, response_admissible=None,
-                    assembled_evaluate=None):
+                    assembled_evaluate=None, score_ceiling_j=None):
     """Solve every chart, evaluate the same admitted motions, compare seam sides.
 
     Returns None on geometric/material refusal. All admitted motions (even
@@ -280,6 +288,19 @@ def evaluate_domain(domain: CutDomain, motions, weights, law_for_chart,
             return None
         seam_length += sum(lengths)/2
         mismatches[e] = mismatch
+    # The exact same seam summand occurs in the final score; both the
+    # physical stored-energy objective and downstream process cost are
+    # nonnegative by their existing contracts. Strict inequality preserves
+    # equal-score deterministic tie selection. Never use the finite
+    # initializer's different potential/thermal objective here.
+    seam_floor=seam_weight_j_per_m*seam_length
+    if not np.isfinite(seam_floor):
+        return None
+    if score_ceiling_j is not None:
+        if not np.isfinite(score_ceiling_j) or score_ceiling_j<0:
+            raise ValueError('invalid admitted objective ceiling')
+        if seam_floor>score_ceiling_j:
+            raise ObjectiveBoundPruned(seam_floor,score_ceiling_j)
     physical = None
     if assembled_evaluate is not None:
         if response_admissible is not None:
@@ -295,7 +316,7 @@ def evaluate_domain(domain: CutDomain, motions, weights, law_for_chart,
             raise ValueError("invalid assembled history objective")
     else:
         mechanical = sum(a.sum() for a in local_energy)
-    score = float(mechanical + seam_weight_j_per_m*seam_length)
+    score = float(mechanical + seam_floor)
     if not np.isfinite(score):
         return None
     return {"score_j":score,"uv_m":tuple(charts_uv),
@@ -306,5 +327,5 @@ def evaluate_domain(domain: CutDomain, motions, weights, law_for_chart,
             "seam_length_m":seam_length,
             "assembled_physics":physical,
             "mechanical_objective_j":mechanical,
-            "seam_objective_j":seam_weight_j_per_m*seam_length,
+            "seam_objective_j":seam_floor,
             "claim":"evaluated membrane reference; no contact or manufacturing promotion"}
