@@ -66,7 +66,7 @@ def merge_bt369_candidates(vertices,faces,forest,forbidden_edges,*,failure_field
 def score_backend_families(metadata,comparisons):
     """Use actual fully evaluated joint score, not a serializer proxy."""
     aliases=dict(metadata["candidate_origins"])
-    out={}
+    out={name:{"evaluated":0,"refused":0,"best":None} for name in ("dual_forest","bt369")}
     for material,rows in comparisons:
         for cut,score,status in rows:
             for backend in {label["backend"] for label in aliases[cut]}:
@@ -78,4 +78,5 @@ def score_backend_families(metadata,comparisons):
                     candidate=(score,material,cut)
                     if group["best"] is None or candidate<group["best"]:
                         group["best"]=candidate
+    out["bt369"]["topology_policy_refusals"]=len(metadata["topology_refusals"])
     return {**metadata,"same_objective_comparison":out}
