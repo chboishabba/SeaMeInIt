@@ -202,8 +202,8 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
             lower=src.get("lower_bound_m")
             lag=src.get("lagged_friction")
             friction=None if lag is None else {"reference_xyz":lag.reference_xyz[order],
-                "normals":lag.normals[order],"normal_load_n":lag.capacity_n[order],
-                "mu":1.,"smoothing_m":lag.smoothing_m}
+                "normals":lag.normals[order],"normal_load_n":lag.normal_load_n[order],
+                "mu":lag.mu[order],"smoothing_m":lag.smoothing_m}
             # Candidate material rest is independent of posed body geometry.
             # For curved rest use a separately supplied source rest producer;
             # a preferred angle is explicit in this finite route.
