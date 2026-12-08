@@ -163,6 +163,8 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
                       trajectory_segments=(),sweep_policy=None):
     """Evaluate every admitted history before weighting the actual solved energy."""
     policy=dict(solver_policy or {})
+    if any(k in policy for k in ('stitch_stiffness_n_per_m','seam_conductance_w_per_k')):
+        raise ValueError('compliant seams require explicit per-cut-node history loads and constraints')
     segments=tuple((tuple(a),tuple(b)) for a,b in trajectory_segments)
     roster={(row.ordinal,row.pose_id):row for row in bound}
     if (segments and sweep_policy is None) or (sweep_policy is not None and not segments):
