@@ -122,7 +122,7 @@ def solve_thermal_separator(xyz, faces, conductance, fixed_k, heat_w, separator,
 
 def compile_nodal_design(uv, faces, candidates, laws, conductance, *,
                          depth=1, thermal_scale_j_per_wk, max_trials=100000,
-                         face_rest_uv=None):
+                         face_rest_uv=None, extra_factors=()):
     """Compile actual mesh factors to nonary separator states and solve.
 
     candidates[v] lists finite (x,y,z,T) choices for a persistent cloth
@@ -153,6 +153,15 @@ def compile_nodal_design(uv, faces, candidates, laws, conductance, *,
         raise ValueError("invalid nodal candidate family")
     if any(not np.isfinite(k) or k<=0 for k in conductance):
         raise ValueError("invalid sheet conductance")
+    # A factor belongs to the least common nonary ancestor of its actual
+    # nodal support. The existing min-plus solver charges it once there.
+    # Face factors retain their historical centroid ownership.
+    factors=tuple(extra_factors)
+    names=[f.name for f in factors]
+    if len(set(names))!=len(names) or any(not f.name or not callable(f.evaluate)
+            or not f.nodes or len(set(f.nodes))!=len(f.nodes)
+            or any(type(v) is not int or not 0<=v<n for v in f.nodes) for f in factors):
+        raise ValueError("invalid extra factor support or identity")
     span=np.ptp(uv,axis=0)
     if np.any(span<=0):
         raise ValueError("degenerate reference extent")
@@ -167,11 +176,45 @@ def compile_nodal_design(uv, faces, candidates, laws, conductance, *,
             for fid in groups[parent]:
                 x,y=(grid[fid]//div)%3
                 groups[parent+(int(3*y+x),)].append(fid)
+    node_grid=np.clip(np.floor((uv-uv.min(axis=0))/span*3**depth).astype(int),0,3**depth-1)
+    def address(v):
+        return tuple(int(3*((node_grid[v,1]//3**(depth-d))%3)
+                         +(node_grid[v,0]//3**(depth-d))%3)
+                     for d in range(1,depth+1))
+    owned={p:[] for p in groups}
+    for factor in factors:
+        addresses=[address(v) for v in factor.nodes]
+        p=()
+        for j in range(depth):
+            if len({a[j] for a in addresses})!=1:
+                break
+            p=p+(addresses[0][j],)
+        # Ensure the actual owning path exists even if no face centroid
+        # lies in that cell. Every split has nine children.
+        for j in range(len(p)):
+            for k in range(9):
+                groups.setdefault(p[:j]+(k,),[])
+                owned.setdefault(p[:j]+(k,),[])
+        owned.setdefault(p,[]).append(factor)
     all_faces=set(range(len(faces)))
     def nodes(ids):
         return set(map(int,faces[list(ids)].ravel())) if ids else set()
-    separators={p:tuple(sorted(nodes(ids)&nodes(all_faces-set(ids))))
-                for p,ids in groups.items()}
+    support={p:nodes(ids) for p,ids in groups.items()}
+    # Propagate factor scopes upward. Any occurrence outside a subtree
+    # must remain in its trace. A parent can own variables not present
+    # in any child (e.g. an otherwise empty geometry cell).
+    for p,fs in owned.items():
+        for j in range(len(p)+1):
+            for factor in fs:
+                support[p[:j]].update(factor.nodes)
+    separators={}
+    for p,ids in groups.items():
+        outside=nodes(all_faces-set(ids))
+        for q,fs in owned.items():
+            if q[:len(p)]!=p:
+                for factor in fs:
+                    outside.update(factor.nodes)
+        separators[p]=tuple(sorted(support[p]&outside))
     tables={}
     options={}
     trials=0
@@ -181,6 +224,18 @@ def compile_nodal_design(uv, faces, candidates, laws, conductance, *,
         trials+=1
         if trials>max_trials:
             raise ValueError("separator enumeration budget exceeded")
+
+    def extra_cost(p,a):
+        total=Fraction(0)
+        for factor in owned[p]:
+            value=factor.evaluate(np.array([choices[v][a[v]] for v in factor.nodes]))
+            if value is None:
+                return None
+            q=Fraction(value)
+            if q<0:
+                raise ValueError("negative local factor cost; shift before compilation")
+            total+=q
+        return total
 
     def code(items):
         return json.dumps(items,separators=(",",":"))
@@ -196,8 +251,8 @@ def compile_nodal_design(uv, faces, candidates, laws, conductance, *,
         ids=groups[p]
         sep=separators[p]
         table={}
-        if len(p)==depth or not ids:
-            local=sorted(nodes(ids))
+        if len(p)==depth or p+(0,) not in groups:
+            local=sorted(support[p])
             for indices in product(*(range(len(choices[v])) for v in local)):
                 tick()
                 a=dict(zip(local,indices))
@@ -223,7 +278,9 @@ def compile_nodal_design(uv, faces, candidates, laws, conductance, *,
                         raise ValueError("invalid coupled face objective")
                     cost+=Fraction.from_float(c)
                 if feasible:
-                    remember(table,tuple((v,a[v]) for v in sep),cost,tuple(a.items()))
+                    extra=extra_cost(p,a)
+                    if extra is not None:
+                        remember(table,tuple((v,a[v]) for v in sep),cost+extra,tuple(a.items()))
         else:
             children=[tables[p+(j,)] for j in range(9)]
             # Shared-prefix incidence is fixed by geometry. Index child
@@ -252,12 +309,23 @@ def compile_nodal_design(uv, faces, candidates, laws, conductance, *,
             for a,combo in join(0,{},()):
                 # The DP owns the total; the compiler discards only dominated
                 # equivalent separator states after an exact compatibility join.
-                total=sum((v[0] for v in combo),Fraction(0))
-                state=tuple((v,a[v]) for v in sep)
-                key=code(state)
-                if key not in table or total<table[key][0]:
-                    option=InterfaceOption(key,Fraction(0),(),tuple(v[2].state for v in combo))
-                    table[key]=(total,state,option)
+                required=set(sep)
+                for factor in owned[p]:
+                    required.update(factor.nodes)
+                missing=sorted(required-set(a))
+                for indexes in product(*(range(len(choices[v])) for v in missing)):
+                    tick()
+                    full={**a,**dict(zip(missing,indexes))}
+                    extra=extra_cost(p,full)
+                    if extra is None:
+                        continue
+                    total=extra+sum((v[0] for v in combo),Fraction(0))
+                    state=tuple((v,full[v]) for v in sep)
+                    key=code(state)
+                    if key not in table or total<table[key][0]:
+                        option=InterfaceOption(key,extra,tuple((v,full[v]) for v in missing),
+                                               tuple(v[2].state for v in combo))
+                        table[key]=(total,state,option)
         tables[p]=table
         options[p]=tuple(v[2] for v in table.values())
     plan=solve_interface_tree(options,root_state=code(()))
@@ -276,7 +344,9 @@ def compile_nodal_design(uv, faces, candidates, laws, conductance, *,
         raise ValueError("incomplete selected material coverage")
     return {"state":np.array([choices[v][selected[v]] for v in range(n)]),
             "objective":plan.total,"plan":plan,"separators":separators,
-            "face_groups":groups,"trials":trials,"promotion":0}
+            "face_groups":groups,"factor_owners":{f.name:p for p,fs in owned.items() for f in fs},
+            "selected_indices":tuple(selected[v] for v in range(n)),
+            "trials":trials,"promotion":0}
 
 
 def welded_cut_incidence(domain, uv_by_chart, *, weld=True):
