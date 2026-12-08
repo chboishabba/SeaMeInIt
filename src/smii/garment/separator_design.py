@@ -6,6 +6,7 @@ cell boundary remains a whole factor. Node identity, not proximity, glues
 the states. All declared options must fit the explicit enumeration budget.
 """
 from fractions import Fraction
+from dataclasses import dataclass
 from itertools import product
 import json
 import numpy as np
@@ -120,6 +121,33 @@ def solve_thermal_separator(xyz, faces, conductance, fixed_k, heat_w, separator,
             "interior":tuple(i),"separator":tuple(b),"promotion":0}
 
 
+@dataclass(frozen=True)
+class NodalFactor:
+    name: str
+    nodes: tuple[int, ...]
+    evaluate: object  # returns nonnegative numerical cost or None (hard refusal)
+
+
+class SeparatorBudgetExceeded(ValueError):
+    pass
+
+
+def _face_design_cost(rest, z, law, conductance, scale):
+    law=law(z[:,3]) if callable(law) else law
+    try:
+        m=metric_response(rest,np.array([[0,1,2]]),z[:,:3],law)
+        H=thermal_face_matrix(z[:,:3],conductance)
+    except (ValueError,np.linalg.LinAlgError):
+        return None
+    if not m["admissible"]:
+        return None
+    t=z[:,3]-z[0,3]
+    cost=float(m["energy_j"][0])+scale*max(0.,float(.5*t@H@t))
+    if not np.isfinite(cost) or cost<0:
+        raise ValueError("invalid coupled face objective")
+    return Fraction.from_float(cost)
+
+
 def compile_nodal_design(uv, faces, candidates, laws, conductance, *,
                          depth=1, thermal_scale_j_per_wk, max_trials=100000,
                          face_rest_uv=None, extra_factors=()):
@@ -223,7 +251,7 @@ def compile_nodal_design(uv, faces, candidates, laws, conductance, *,
         nonlocal trials
         trials+=1
         if trials>max_trials:
-            raise ValueError("separator enumeration budget exceeded")
+            raise SeparatorBudgetExceeded("separator enumeration budget exceeded")
 
     def extra_cost(p,a):
         total=Fraction(0)
@@ -261,22 +289,12 @@ def compile_nodal_design(uv, faces, candidates, laws, conductance, *,
                 for fid in ids:
                     face=faces[fid]
                     z=np.array([choices[v][a[v]] for v in face])
-                    law=laws[fid](z[:,3]) if callable(laws[fid]) else laws[fid]
-                    try:
-                        m=metric_response(rest[fid],np.array([[0,1,2]]),z[:,:3],law)
-                        H=thermal_face_matrix(z[:,:3],conductance[fid])
-                    except (ValueError,np.linalg.LinAlgError):
+                    value=_face_design_cost(rest[fid],z,laws[fid],conductance[fid],
+                                            thermal_scale_j_per_wk)
+                    if value is None:
                         feasible=False
                         break
-                    if not m["admissible"]:
-                        feasible=False
-                        break
-                    t=z[:,3]-z[0,3]
-                    thermal=max(0.,float(.5*t@H@t))
-                    c=float(m["energy_j"][0])+thermal_scale_j_per_wk*thermal
-                    if not np.isfinite(c) or c<0:
-                        raise ValueError("invalid coupled face objective")
-                    cost+=Fraction.from_float(c)
+                    cost+=value
                 if feasible:
                     extra=extra_cost(p,a)
                     if extra is not None:
