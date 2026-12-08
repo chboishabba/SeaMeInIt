@@ -76,6 +76,10 @@ def solve_membrane_equilibrium(uv, faces, initial_xyz, law, applied_n, free_mask
                 internal=internal+force
                 if stored:
                     stored_extra+=float(energy)
+                elif hasattr(term,'energy_components'):
+                    elastic,plastic=term.energy_components(y)
+                    stored_extra+=elastic
+                    dissipation+=plastic
                 else:
                     dissipation+=float(energy)
         result={**result,"extra_stored_energy_j":stored_extra,
@@ -120,7 +124,7 @@ def solve_membrane_equilibrium(uv, faces, initial_xyz, law, applied_n, free_mask
             try:
                 direction=metric_direction(np.asarray(uv)[faces] if rest is None else rest,
                     faces,x,law,force,free,damping_n_per_m=metric_damping_n_per_m,
-                    stored_energy_terms=stored_energy_terms)
+                    stored_energy_terms=stored_energy_terms+dissipation_terms)
                 directions.append((direction,True))
             except (ValueError,RuntimeError,np.linalg.LinAlgError):
                 pass
