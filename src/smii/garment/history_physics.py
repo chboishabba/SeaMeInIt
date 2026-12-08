@@ -367,6 +367,10 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
                 if not np.array_equal(bf0,bf1):
                     raise ValueError("swept body incidence changed")
                 sp=dict(sweep_policy)
+                if (policy.get("surface_policy") or {}).get("incident_guard"):
+                    if sp.get("incident_guard",True) is not True or sp.get("self_contact",True) is not True:
+                        raise ValueError("trajectory cannot weaken selected incident guard")
+                    sp["incident_guard"]=True
                 if "seam_node_pairs" in sp:
                     raise ValueError("sweep seam incidence must come from actual assembly")
                 report=swept_mesh_clearance(x0["xyz_m"],x1["xyz_m"],assembly["faces"],
@@ -378,6 +382,7 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
                 "swept_trajectory":tuple(swept),
                 "seam_calibration":None if seam_line is None else deepcopy(seam_line.evidence),
                 "seam_quadrature":policy.get("seam_quadrature","lumped") if seam_line is not None else None,
+                "incident_guard":bool((policy.get("surface_policy") or {}).get("incident_guard",False)),
                 "history_energy_j":tuple(energy),"history_dissipation_j":tuple(dissipated),"histories":tuple(reports),"promotion":0}
     return evaluate
 
