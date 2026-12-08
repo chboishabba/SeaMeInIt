@@ -193,3 +193,46 @@ personal body or converted to a promoted receipt without the original
 evidence. The reference-to-observed geometry output and ordered transport
 can be consumed by the existing trusted local case factory after
 authorization; automatic acquisition of anatomical addresses is still open.
+
+
+## Consistent seam, distributed source fields and thermal history
+
+For measured line laws, optionally select solver_policy["seam_quadrature"] =
+"consistent". Two Gauss points integrate the squared linear jump on the
+actual paired rest edges; the mechanical tangent and thermal operator use
+the same signed jump incidence. This preserves the response to a nonuniform
+P1 jump under exact subdivision of the same material edge. The existing
+"lumped" policy remains the default comparator. No general seam failure or
+friction law is implied.
+
+The boundary_conditions producer may additionally return
+reference_traction_n_per_m2 (F,3,3) and reference_heat_w_per_m2 (F,3), where
+F is the independent cloth source face count, with corners in its actual
+ordered face incidence. These are prescribed reference-area dead loads in
+world coordinates, not follower pressure. The consistent P1 triangle
+operator integrates the supplied density against nodal basis functions and
+scatters directly to the actual cut-side assembly nodes. Existing applied_n
+and heat_w are added separately; do not count the same observed load twice.
+The original reference-area split policy remains controlling for supplied
+lumped nodal loads. No inference of density from ROM seam proxies.
+
+For an explicitly ordered physical time slice, solver_policy["thermal_history"]
+takes capacity_j_per_k (positive integrated source-node heat capacity),
+initial_temperature_k (positive absolute source-node temperatures), and
+steps_s (ordered ((ordinal, pose_id), positive duration in seconds) pairs
+covering every admitted movement exactly once). These are trusted physical
+time inputs; ROM ordinals are not timestamps. A sequence of independent
+static task poses must not be relabelled a physical time series. Each
+candidate starts at the same declared initial state; split capacity
+conserves total via the original reference-area partition; subsequent
+steps retain the actual previous split-node temperature, not a source
+mean. Backward Euler augments the actual Schur conduction operator by
+diag(C/dt); capacity is fixed material storage, not inferred from
+conductivity. Existing imposed thermal anchors remain required. The final
+mechanical/thermal residual is checked at the same geometry and temperature.
+Export reopens durations, capacities, temperatures, storage and actual
+assembled loads. Finite initializer is explicitly refused when consistent
+seam or thermal storage is requested until the corresponding factors are
+included. No time-discretization accuracy, continuous peak bound, heat
+capacity calibration, convection, body-contact thermal transfer or
+thermophysiology claim.
