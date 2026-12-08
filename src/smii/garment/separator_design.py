@@ -150,7 +150,7 @@ def _face_design_cost(rest, z, law, conductance, scale):
 
 def compile_nodal_design(uv, faces, candidates, laws, conductance, *,
                          depth=1, thermal_scale_j_per_wk, max_trials=100000,
-                         face_rest_uv=None, extra_factors=()):
+                         face_rest_uv=None, extra_factors=(), _face_cost_tables=None):
     """Compile actual mesh factors to nonary separator states and solve.
 
     candidates[v] lists finite (x,y,z,T) choices for a persistent cloth
@@ -289,8 +289,9 @@ def compile_nodal_design(uv, faces, candidates, laws, conductance, *,
                 for fid in ids:
                     face=faces[fid]
                     z=np.array([choices[v][a[v]] for v in face])
-                    value=_face_design_cost(rest[fid],z,laws[fid],conductance[fid],
-                                            thermal_scale_j_per_wk)
+                    value=(_face_design_cost(rest[fid],z,laws[fid],conductance[fid],
+                                            thermal_scale_j_per_wk) if _face_cost_tables is None
+                           else _face_cost_tables[fid][tuple(a[v] for v in face)])
                     if value is None:
                         feasible=False
                         break
@@ -676,13 +677,87 @@ def physical_nodal_factors(node_count, *, hinge=None, stitch=None,
     return tuple(factors),offset
 
 
+def freeze_nodal_costs(uv,faces,candidates,laws,conductance,factors,*,max_trials,
+                       thermal_scale_j_per_wk,face_rest_uv=None):
+    """Evaluate each local state exactly once, before publishing any bound.
+
+    Freeze callback results (including refusal), and obtain actual local
+    minima. This is bounded by factor support, not the global Cartesian
+    product. A negative callback value is refused, even if it would never
+    be selected by the first relaxed solution.
+    """
+    uv=np.asarray(uv,dtype=float)
+    faces=np.asarray(faces)
+    choices=tuple(np.array(a,dtype=float,copy=True) for a in candidates)
+    n=len(uv)
+    if (uv.shape!=(n,2) or not np.isfinite(uv).all() or len(choices)!=n
+            or faces.ndim!=2 or faces.shape[1]!=3 or faces.dtype.kind not in "iu"
+            or not len(faces) or faces.min()<0 or faces.max()>=n
+            or set(faces.ravel())!=set(range(n))
+            or len(laws)!=len(faces) or len(conductance)!=len(faces)
+            or not np.isfinite(thermal_scale_j_per_wk) or thermal_scale_j_per_wk<0):
+        raise ValueError("invalid frozen finite domain")
+    if any(a.ndim!=2 or a.shape[1]!=4 or not len(a) or not np.isfinite(a).all()
+           or np.any(a[:,3]<=0) or len(np.unique(a,axis=0))!=len(a) for a in choices):
+        raise ValueError("frozen finite states must be unique, finite and positive K")
+    if any(not np.isfinite(k) or k<=0 for k in conductance):
+        raise ValueError("invalid sheet conductance")
+    rest=uv[faces] if face_rest_uv is None else np.asarray(face_rest_uv,dtype=float)
+    if rest.shape!=(len(faces),3,2) or not np.isfinite(rest).all():
+        raise ValueError("invalid per-face rest geometry")
+    for a in choices:
+        a.setflags(write=False)
+    trials=0
+    def tick():
+        nonlocal trials
+        if trials>=max_trials:
+            raise SeparatorBudgetExceeded("factor table budget exceeded")
+        trials+=1
+    face_tables=[]
+    infeasible=False
+    for i,face in enumerate(faces):
+        table={}
+        for indexes in product(*(range(len(choices[v])) for v in face)):
+            tick()
+            z=np.array([choices[v][j] for v,j in zip(face,indexes)])
+            table[indexes]=_face_design_cost(rest[i],z,laws[i],conductance[i],thermal_scale_j_per_wk)
+        infeasible |= all(v is None for v in table.values())
+        face_tables.append(table)
+    frozen=[]
+    minima={}
+    for f in factors:
+        if (not f.name or not callable(f.evaluate) or not f.nodes
+                or len(set(f.nodes))!=len(f.nodes)
+                or any(type(v) is not int or not 0<=v<n for v in f.nodes)):
+            raise ValueError("invalid frozen factor support")
+        table={}
+        for indexes in product(*(range(len(choices[v])) for v in f.nodes)):
+            tick()
+            z=np.array([choices[v][j] for v,j in zip(f.nodes,indexes)])
+            key=tuple(z.ravel())
+            value=f.evaluate(z.copy())
+            if value is not None:
+                value=Fraction(value)
+                if value<0:
+                    raise ValueError("negative local factor cost invalidates relaxation")
+            table[key]=value
+        available=[v for v in table.values() if v is not None]
+        if not available:
+            infeasible=True
+        else:
+            minima[f.name]=min(available)
+        frozen.append(NodalFactor(f.name,f.nodes,lambda z,t=table:t[tuple(z.ravel())]))
+    return choices,tuple(face_tables),tuple(frozen),minima,trials,infeasible
+
+
 def refine_nodal_design(uv,faces,candidates,laws,conductance,*,extra_factors=(),
                         objective_offset=Fraction(0),initial_active=(),max_rounds=32,
                         max_trials=100000,**policy):
     """Whole relaxed solve -> reopen exact omitted-factor debt -> refine.
 
-    All face factors are retained. Dropping a nonnegative cost/hard guard
-    enlarges the feasible family and lower-bounds the full finite objective.
+    All face factors are retained. Replace omitted frozen factors by
+    their actual local minima and remove their hard guards; this enlarges
+    the feasible family and lower-bounds the full finite objective.
     Each full-feasible reopened state is an upper bound. At least one
     omitted factor is restored per nonterminal round. Budget exhaustion
     retains only previously established bounds and full-feasible states.
@@ -701,14 +776,28 @@ def refine_nodal_design(uv,faces,candidates,laws,conductance,*,extra_factors=(),
     upper=None
     incumbent=None
     history=[]
-    trials=0
+    try:
+        candidates,face_tables,factors,minima,trials,infeasible=freeze_nodal_costs(
+            uv,faces,candidates,laws,conductance,factors,max_trials=max_trials,
+            thermal_scale_j_per_wk=policy['thermal_scale_j_per_wk'],
+            face_rest_uv=policy.get('face_rest_uv'))
+    except SeparatorBudgetExceeded:
+        return {'status':'table_budget','lower':None,'upper':None,'incumbent':None,
+                'history':(),'trials':max_trials,'promotion':0}
+    if infeasible:
+        return {'status':'infeasible','lower':None,'upper':None,'incumbent':None,
+                'history':(),'trials':trials,'promotion':0}
     reason="round_budget"
     for _ in range(max_rounds):
+        if trials>=max_trials:
+            reason='trial_budget'
+            break
         try:
             out=compile_nodal_design(uv,faces,candidates,laws,conductance,
                 extra_factors=tuple(f for f in factors if f.name in active),
-                max_trials=max_trials-trials,**policy)
+                max_trials=max_trials-trials,_face_cost_tables=face_tables,**policy)
         except SeparatorBudgetExceeded:
+            trials=max_trials
             reason="trial_budget"
             break
         if out is None:
@@ -716,9 +805,9 @@ def refine_nodal_design(uv,faces,candidates,laws,conductance,*,extra_factors=(),
             if incumbent is not None:
                 raise ValueError("inconsistent finite relaxation: feasible incumbent but empty relaxation")
             return {"status":reason,"lower":None,"upper":None,"incumbent":None,
-                    "history":tuple(history),"promotion":0}
+                    "history":tuple(history),"trials":trials,"promotion":0}
         trials+=out["trials"]
-        lb=out["objective"]+offset
+        lb=out["objective"]+offset+sum((minima[f.name] for f in factors if f.name not in active),Fraction(0))
         if lower is not None and lb<lower:
             raise ValueError("nonmonotone finite factor lower bound")
         lower=lb
@@ -734,7 +823,7 @@ def refine_nodal_design(uv,faces,candidates,laws,conductance,*,extra_factors=(),
                 q=Fraction(v)
                 if q<0:
                     raise ValueError("negative omitted factor invalidates relaxation")
-                debt.append((q,f.name))
+                debt.append((q-minima[f.name],f.name))
         if not rejected:
             full=lb+sum((q for q,_ in debt),Fraction(0))
             if upper is None or full<upper:
