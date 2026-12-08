@@ -322,8 +322,11 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
                 body1,bf1=roster[b].source["body_surface"]
                 if not np.array_equal(bf0,bf1):
                     raise ValueError("swept body incidence changed")
+                sp=dict(sweep_policy)
+                if "seam_node_pairs" in sp:
+                    raise ValueError("sweep seam incidence must come from actual assembly")
                 report=swept_mesh_clearance(x0["xyz_m"],x1["xyz_m"],assembly["faces"],
-                    body0,body1,bf0,**dict(sweep_policy))
+                    body0,body1,bf0,seam_node_pairs=assembly["seam_node_pairs"] if compliant else None,**sp)
                 if not report["clear"]:
                     return None
                 swept.append((a,b,report))
