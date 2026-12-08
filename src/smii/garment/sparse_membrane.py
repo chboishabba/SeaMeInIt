@@ -49,8 +49,12 @@ def membrane_metric(rest_uv,faces,xyz,law):
 def stitch_metric(node_count,terms):
     """Exact PSD Hessian of actual paired zero-gap spring energies."""
     from .shell_energy import StitchSprings
+    from .consistent_physics import ConsistentSeam
     H=sparse.csc_matrix((3*node_count,3*node_count))
     for term in terms:
+        if isinstance(term,ConsistentSeam):
+            H=H+term.mechanical_metric()
+            continue
         if not isinstance(term,StitchSprings):
             continue
         pairs=term.pairs
