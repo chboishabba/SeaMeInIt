@@ -46,7 +46,25 @@ def membrane_metric(rest_uv,faces,xyz,law):
     return result
 
 
-def metric_direction(rest_uv,faces,xyz,law,force,free,*,damping_n_per_m):
+def stitch_metric(node_count,terms):
+    """Exact PSD Hessian of actual paired zero-gap spring energies."""
+    from .shell_energy import StitchSprings
+    H=sparse.csc_matrix((3*node_count,3*node_count))
+    for term in terms:
+        if not isinstance(term,StitchSprings):
+            continue
+        pairs=term.pairs
+        if np.any(pairs>=node_count):
+            raise ValueError("stitch tangent incidence outside domain")
+        B=sparse.csr_matrix((np.tile([1.,-1.],len(pairs)),
+            (np.repeat(np.arange(len(pairs)),2),pairs.ravel())),
+            shape=(len(pairs),node_count))
+        L=B.T@sparse.diags(term.stiffness_n_per_m)@B
+        H=H+sparse.kron(L,sparse.eye(3),format="csc")
+    return H
+
+
+def metric_direction(rest_uv,faces,xyz,law,force,free,*,damping_n_per_m,stored_energy_terms=()):
     if not np.isfinite(damping_n_per_m) or damping_n_per_m<=0:
         raise ValueError("positive metric damping required")
     free=np.asarray(free)
@@ -55,7 +73,7 @@ def metric_direction(rest_uv,faces,xyz,law,force,free,*,damping_n_per_m):
         raise ValueError('invalid sparse free-force domain')
     mask=free.ravel()
     rhs=np.asarray(force,dtype=float).ravel()[mask]
-    H=membrane_metric(rest_uv,faces,xyz,law)
+    H=membrane_metric(rest_uv,faces,xyz,law)+stitch_metric(len(xyz),stored_energy_terms)
     H=H[mask,:][:,mask]+damping_n_per_m*sparse.eye(mask.sum(),format="csc")
     v=spsolve(H,rhs)
     if not np.isfinite(v).all() or (np.any(rhs!=0.) and rhs@v<=0.):
