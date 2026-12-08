@@ -38,10 +38,10 @@ def _file_hash(path):
 
 
 def _worker(case_path,root):
-    from smii.garment.full_suit_partition import FullSuitPartitioner,export_selected_pattern
-    from smii.rom.native_history import read_native_history
     phase="load_case"
     try:
+        from smii.garment.full_suit_partition import FullSuitPartitioner,export_selected_pattern
+        from smii.rom.native_history import read_native_history
         _checkpoint(root,phase,case_sha256=_file_hash(case_path))
         spec=importlib.util.spec_from_file_location("smii_local_acceptance_case",case_path)
         if spec is None or spec.loader is None:
@@ -49,7 +49,7 @@ def _worker(case_path,root):
         module=importlib.util.module_from_spec(spec)
         sys.modules[spec.name]=module
         spec.loader.exec_module(module)
-        case=dict(module.build_case())
+        case=dict(module.build_case(root))
         scope=case.pop("scope")
         if scope not in ("synthetic","personal_asset"):
             raise ValueError("explicit synthetic or personal_asset scope required")
@@ -62,7 +62,6 @@ def _worker(case_path,root):
         phase="native_readback"
         _checkpoint(root,phase,scope=scope,archive_sha256=archive_hash)
         native=read_native_history(archive)
-        metadata=native["meta"]
         # Archive validation, not a claim of anatomical/clinical validity.
         del native
         phase="whole_design"
@@ -70,7 +69,8 @@ def _worker(case_path,root):
         pattern,report=FullSuitPartitioner(config).partition_from_native_history(**case)
         if pattern is None:
             _checkpoint(root,"refused",scope=scope,archive_sha256=archive_hash,
-                        blocker=str(report.get("blocker","no admitted design")))
+                        blocker=str(report.get("blocker","no admitted design")),
+                        comparisons=report.get("joint_comparisons",report.get("comparisons",())))
             return 2
         if _file_hash(archive)!=archive_hash:
             raise ValueError("native archive changed during acceptance")
@@ -124,7 +124,10 @@ def run_bounded(case_path,output_dir,*,timeout_s=90):
             code=proc.wait(timeout=timeout_s)
         except subprocess.TimeoutExpired:
             if os.name=="posix":
-                os.killpg(proc.pid,signal.SIGKILL)
+                try:
+                    os.killpg(proc.pid,signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
             else:
                 proc.kill()
             proc.wait()
