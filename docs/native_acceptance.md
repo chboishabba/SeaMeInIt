@@ -14,6 +14,7 @@ From the PR #77 branch, in the existing local environment:
 python -m pip install -e '.[test,manufacturing]'
 timeout 90s python -m pytest -q \
   tests/smii/garment/test_public_native_acceptance.py \
+  tests/smii/garment/test_registered_body_transport.py \
   tests/smii/meshing/test_sparse_common_refinement.py
 ```
 
@@ -59,8 +60,7 @@ complete declared personal movement family. Do not weaken vertex-map error to
 nearest solely to obtain a pass: the original sampler-native geometry may
 differ from the authorized repaired mesh. A nearest-neighbour seam-proxy map
 does not establish the registered material trajectory or physical demand
-transfer needed here. The direct personal route refuses that discrepancy.
-Native archives retain sampler legality only, not downstream demand admission.
+transfer needed here. The direct personal route refuses that discrepancy without an explicit registered transport. For different native geometry, use the same sampler command with --native-history-only; omit legacy --out-costs/--out-meta (no target fields are emitted). The archive now records the actual input body file SHA256, parameter and sweep/weights hashes. Personal acceptance requires the original authorized body file hash. Older archives without this binding must be reacquired. Native archives retain sampler legality only, not downstream demand admission.
 
 ## Trusted local case producer
 
@@ -70,10 +70,11 @@ keyword arguments to FullSuitPartitioner.partition_from_native_history, plus:
 - scope="personal_asset", authorized_body_path, body_receipt_path: actual
   final-export NPZ and original BodyCarrier V2 receipt. The runner reopens
   original body authorization, compares the file digest and ordered geometry
-  to native neutral arrays, and refuses unregistered mismatch. A synthetic
+  to native neutral arrays or the supplied registered target, and refuses unregistered mismatch. A synthetic
   fixture must use scope="synthetic"; do not relabel it.
-- archive, projector (actual native-reference KernelProjector), cloth_vertices,
+- archive, projector (KernelProjector on the accepted target body; native reference if identical), cloth_vertices,
   cloth_faces and explicit BodyClothMap correspondence to the accepted body.
+- registered_transport (optional): RegisteredBodyTransport.bind for a strict common disk chart, or RegisteredBodyAtlas.bind for a complete face-partitioned multi-chart body. Supply actual corresponding chart coordinates, reference/posed offset bounds, stretch bounds and provenance. The atlas requires exact original ordered patch incidence and compatible shared source coefficient stencils, reopens each movement without averaging chart disagreement, and checks full overlay error. This is a consumer of declared registration, not automatic anatomical chart acquisition. The target body basis, demand provider, PDA observations and cloth correspondence operate on the registered target poses. The native proxy is only a kinematic input.
 - required_fields, demand_provider and observations_provider, original RomGate.
   Physical demand must be independently produced and calibrated; seam sensitivity
   proxy is not a pressure, membrane resultant or absolute temperature.
