@@ -12,26 +12,26 @@ from .grainlines import compute_grainline_vector
 from .nesting import NestingResult
 
 
-def _render_features(chart: PatternChart, placement: object) -> list[str]:
-    """Transform UV feature points by the same normalization as nested contours."""
-    angle = math.radians(placement.rotation_deg)
-    rotation = np.array([[math.cos(angle), -math.sin(angle)], [math.sin(angle), math.cos(angle)]])
-    mirror = np.diag([-1.0, 1.0]) if placement.mirrored else np.eye(2)
-    affine = rotation @ mirror
-    # Normalize against the transformed *allowance* outline, not UV bounds.
-    # The nesting algorithm currently places unrotated contours; its placement
-    # record must carry the exact local cut origin for arbitrary rotations.
+def _chart_transform(chart,placement):
+    if placement.chart_affine is not None and placement.chart_translation_mm is not None:
+        return np.asarray(placement.chart_affine),np.asarray(placement.chart_translation_mm)
+    # Historical manually constructed placements lacked the transform.
+    # Keep legacy rendering for them; strict generated placements never
+    # reconstruct an allowance from a guessed width.
+    angle=math.radians(placement.rotation_deg)
+    affine=np.array([[math.cos(angle),-math.sin(angle)],[math.sin(angle),math.cos(angle)]])
+    if placement.mirrored:
+        affine=affine@np.diag([-1.,1.])
     from .allowances import compute_seam_allowance_offset
+    cut=compute_seam_allowance_offset(chart.uv_mm[chart.boundary_loops[0]],10.)
+    return affine,np.array([placement.x_mm,placement.y_mm])-(cut@affine.T).min(axis=0)
 
-    # Recover the unplaced cut contour from the same geometry used by nesting.
-    # Placement's translated contour is authoritative for the 0-degree case.
-    cut = compute_seam_allowance_offset(chart.uv_mm[chart.boundary_loops[0]], 10.0)
-    transformed_cut = cut @ affine.T
-    origin = transformed_cut.min(axis=0)
-    translation = np.array([placement.x_mm, placement.y_mm]) - origin
 
-    def transform(points: tuple[tuple[float, float], ...]) -> np.ndarray:
-        return np.asarray(points, dtype=float) @ affine.T + translation
+def _render_features(chart: PatternChart, placement: object) -> list[str]:
+    """Use the exact placed cut geometry transform for all marks."""
+    affine,translation=_chart_transform(chart,placement)
+    def transform(points):
+        return np.asarray(points,dtype=float)@affine.T+translation
 
     out = [f'    <g id="features_{escape(chart.chart_id, quote=True)}">']
     for feature in chart.features:
@@ -50,6 +50,10 @@ def _render_features(chart: PatternChart, placement: object) -> list[str]:
                     'stroke="#dc2626" fill="none" stroke-width="0.75" '
                     'data-layer="DRILL"/>'
                 )
+                continue
+            if kind == MarkKind.NOTCH and feature.kind=="paired_seam_notch":
+                a,b=pts[0],pts[-1]
+                out.append(f'        <line x1="{a[0]:.3f}" y1="{a[1]:.3f}" x2="{b[0]:.3f}" y2="{b[1]:.3f}" stroke="#059669" stroke-width="0.75" data-layer="NOTCH"/>')
                 continue
             if kind == MarkKind.NOTCH:
                 # Mouth endpoints are converted into short perpendicular ticks.
@@ -104,7 +108,7 @@ def export_full_suit_svg(
             f'height="{total_h:.1f}mm" viewBox="0 0 {total_w:.1f} {total_h:.1f}" '
             f'data-units="mm" data-fabric-width="{total_w:.1f}" data-fabric-length="{total_h:.1f}">'
         ),
-        f"  <title>{title}</title>",
+        f"  <title>{escape(title)}</title>",
         "  <defs>",
         '    <marker id="arrow" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">',
         '      <path d="M 0 0 L 10 5 L 0 10 z" fill="#27ae60" />',
@@ -133,15 +137,9 @@ def export_full_suit_svg(
         pts_cut = placement.offset_contour_mm
         poly_str = " ".join(f"{p[0]:.2f},{p[1]:.2f}" for p in pts_cut)
 
-        # Grainline in local placed space
-        gl = compute_grainline_vector(chart)
-        # Shift grainline to placement origin
-        min_uv_x = float(chart.uv_mm[:, 0].min())
-        min_uv_y = float(chart.uv_mm[:, 1].min())
-        gl_x1 = gl[0] - min_uv_x + placement.x_mm
-        gl_y1 = gl[1] - min_uv_y + placement.y_mm
-        gl_x2 = gl[2] - min_uv_x + placement.x_mm
-        gl_y2 = gl[3] - min_uv_y + placement.y_mm
+        gl=np.asarray(compute_grainline_vector(chart)).reshape(2,2)
+        affine,translation=_chart_transform(chart,placement)
+        (gl_x1,gl_y1),(gl_x2,gl_y2)=gl@affine.T+translation
 
         lines.extend(
             [
