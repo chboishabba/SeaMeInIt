@@ -346,7 +346,7 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
                       force_tolerance_n=1e-7, membrane_steps=500,
                       lower_bound_m=None, body_surface=None,
                       hinge_stiffness_j=None, preferred_hinge_angle_rad=None,
-                      shell_reference_xyz=None, surface_policy=None):
+                      shell_reference_xyz=None, surface_policy=None,lagged_friction=None):
     """Staggered steady conduction and membrane solve on the SAME sewn nodes.
 
     Temperature-dependent face laws are evaluated at the actual nodal
@@ -367,11 +367,17 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
         raise ValueError("invalid coupled solver policy or assembly")
     cage=None
     terms=()
-    if body_surface is not None:
+    if surface_policy is not None:
+        if body_surface is None:
+            raise ValueError("surface policy requires actual body surface")
         from .surface_contact import compile_surface_cage
-        cage=compile_surface_cage(x,faces,body_surface[0],body_surface[1],**dict(surface_policy or {}))
-    elif surface_policy is not None:
-        raise ValueError("surface policy requires actual body surface")
+        cage=compile_surface_cage(x,faces,body_surface[0],body_surface[1],**dict(surface_policy))
+    friction=()
+    if lagged_friction is not None:
+        from .shell_energy import LaggedFriction
+        if cage is None:
+            raise ValueError("lagged sliding requires declared surface contact branch")
+        friction=(LaggedFriction.bind(**lagged_friction),)
     if hinge_stiffness_j is not None:
         from .shell_energy import HingeBending
         if shell_reference_xyz is None and preferred_hinge_angle_rad is None:
@@ -387,7 +393,7 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
         return solve_membrane_equilibrium(None,faces,y,material(t),applied_n,free_mask,
             face_rest_uv=assembly["face_rest_uv"],lower_bound_m=lower_bound_m,
             tolerance_n=force_tolerance_n,max_steps=steps,surface_cage=cage,
-            stored_energy_terms=terms)
+            stored_energy_terms=terms,dissipation_terms=friction)
     thermal_result=thermal(x)
     history=[]
     converged=False
@@ -405,7 +411,7 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
     return {"xyz_m":x,"thermal":thermal_result,"mechanical":verified,
             "converged":converged,"coupling_residual_history":tuple(history),
             "assembly":assembly,"promotion":0,
-            "surface_cage":cage,"shell_terms":terms,
+            "surface_cage":cage,"shell_terms":terms,"friction_terms":friction,
             "chart_xyz_m":tuple(x[m] for m in assembly["chart_to_assembly"]),
             "chart_temperature_k":tuple(thermal_result["temperature_k"][m]
                                         for m in assembly["chart_to_assembly"])}
