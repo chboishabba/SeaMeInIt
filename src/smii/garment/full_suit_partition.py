@@ -339,7 +339,7 @@ class FullSuitPartitioner:
             source_histories, required_fields, cuts, forbidden_edges, designs, *,
             history_gate, seam_weight_j_per_m, max_relative_seam_mismatch,
             process_evaluate, conductance_for_design, solver_policy=None, cut_generation=None, manufacturing_policy=None,
-            trajectory_segments=(),sweep_policy=None,split_load_policy=None,prune_outer_score=True):
+            trajectory_segments=(),sweep_policy=None,split_load_policy=None,prune_outer_score=True,calibrated_materials=None):
         """Use admitted original ROM identities and coupled physics before selection.
 
         The source history producer supplies explicitly source-addressed cloth
@@ -375,6 +375,22 @@ class FullSuitPartitioner:
                 return None,{"promotion":0,"blocker":"no_generated_disk_candidate"}
         elif cut_generation is not None:
             raise ValueError("choose supplied cuts or generated whole-domain family")
+        if calibrated_materials is not None:
+            from .material_calibration import CalibratedMembrane
+            materials=dict(calibrated_materials)
+            designs=tuple(designs)
+            if (set(materials)!={d[0] for d in designs}
+                    or not all(isinstance(m,CalibratedMembrane) for m in materials.values())):
+                raise ValueError("measured material roster must cover actual design candidates")
+            previous_process=process_evaluate
+            def process_evaluate(name,domain,result):
+                material=materials[name]
+                if not material.check_selected(result):
+                    return None
+                evidence=previous_process(name,domain,result)
+                if evidence is None:
+                    return None
+                return {**evidence,"material_calibration":deepcopy(material.evidence)}
         if manufacturing_policy is not None:
             from ..manufacturing.cut_realization import compile_cut_realization
             mp=dict(manufacturing_policy)
