@@ -35,9 +35,8 @@ def test_registered_closed_body_atlas_reopens_refined_face_and_refuses_bad_overl
         p.target_faces,p.overlay.source_uv,np.roll(p.overlay.target_uv,1,axis=0),
         chart_id="wrong",provenance="deliberately incorrect synthetic chart",
         max_offset_m=2.,min_stretch=.5,max_stretch=2.)
-    inconsistent=RegisteredBodyAtlas.bind(v,f,x,g,charts[:-1]+[(sf,tf,wrong)],**policy)
-    with pytest.raises(ValueError,match="shared vertex disagreement"):
-        inconsistent.proxy(np.arange(4.))
+    with pytest.raises(ValueError,match="shared material address disagreement"):
+        RegisteredBodyAtlas.bind(v,f,x,g,charts[:-1]+[(sf,tf,wrong)],**policy)
 
 
 def test_whole_pose_overlay_catches_between_vertex_error():
