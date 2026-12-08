@@ -121,8 +121,8 @@ def aggregate_native_history(path, projector, *, required_fields,
     v,f=bundle["neutral_vertices"],bundle["native_faces"]
     registration=None
     if registered_transport is not None:
-        from ..meshing.registered_body_transport import RegisteredBodyTransport, RegisteredBodyAtlas
-        if not isinstance(registered_transport,(RegisteredBodyTransport,RegisteredBodyAtlas)):
+        from ..meshing.registered_body_transport import RegisteredBodyTransport, RegisteredBodyAtlas, OrderedBodyTransport
+        if not isinstance(registered_transport,(RegisteredBodyTransport,RegisteredBodyAtlas,OrderedBodyTransport)):
             raise ValueError("expected explicit registered body transport")
         registered_transport.validate_native(v,f)
         v,f=registered_transport.target_vertices,registered_transport.target_faces
