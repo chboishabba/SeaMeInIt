@@ -466,6 +466,7 @@ def _stream_diagonal_costs(
     fd_step: float,
     epsilon: float,
     sample_field_sink: MutableSequence[dict[str, Any]] | None = None,
+    rejection_sink: MutableSequence[dict[str, Any]] | None = None,
 ) -> tuple[np.ndarray, dict[str, Any], list[dict[str, float]], list[Mapping[str, Any]], np.ndarray]:
     if not np.isfinite(fd_step) or fd_step <= 0 or not np.isfinite(epsilon) or epsilon <= 0:
         raise ValueError("Finite difference step and epsilon must be finite and positive.")
@@ -543,6 +544,9 @@ def _stream_diagonal_costs(
                 }
                 meta["legality_runtime"] = legality_meta
                 if meta.get("filter_illegal") and legality.score > 0:
+                    if rejection_sink is not None:
+                        rejection_sink.append({"ordinal":ordinal,"pose_id":sample.pose_id,
+                            "reason":"sampler_legality_filter","score":float(legality.score)})
                     continue
                 if meta.get("legality_weight") and legality.score > 0:
                     chain_factor *= float(np.exp(-float(meta["legality_weight"]) * legality.score))
@@ -1282,6 +1286,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=0.25,
         help="Amplification factor applied when multiple axes/joints are active in a sample (chain-aware weighting).",
     )
+    parser.add_argument("--out-native-history",type=Path,
+        help="Complete sampler-native geometry and proxy fields; no target remap or physical promotion.")
     args = parser.parse_args(argv)
     if args.out_coeff_samples is not None and args.basis is None:
         raise ValueError("--basis is required when using --out-coeff-samples.")
@@ -1377,6 +1383,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         ):
             raise ValueError("ROM carrier preflight requires matching ordered geometry or a certified material map.")
     sampled_fields: list[dict[str, Any]] = []
+    rejected_native: list[dict[str, Any]] = []
     costs, call_counts, pose_stats, pose_metadata, neutral_vertices = _stream_diagonal_costs(
         backend,
         neutral_pose=neutral_pose,
@@ -1386,9 +1393,18 @@ def main(argv: Sequence[str] | None = None) -> None:
         fd_step=args.fd_step,
         epsilon=args.epsilon,
         sample_field_sink=sampled_fields
-        if (args.out_coeff_samples is not None or args.out_rom_samples_dir is not None)
+        if (args.out_coeff_samples is not None or args.out_rom_samples_dir is not None
+            or args.out_native_history is not None)
         else None,
+        rejection_sink=rejected_native if args.out_native_history is not None else None,
     )
+    if args.out_native_history is not None:
+        from smii.rom.native_history import write_native_history
+        write_native_history(args.out_native_history,neutral_vertices,backend.native_faces(),
+            sampled_fields,rejected_native,total_samples=len(enriched_samples),
+            provenance={"body_path":str(body_path),"body_hash":body_hash,
+                "params_path":str(params_path),"params_hash":_sha256_path(params_path),
+                "fd_step":args.fd_step,"weights_hash":weights_hash})
 
     source_vertex_count = len(costs)
     target_to_source_mapping: np.ndarray | None = None
