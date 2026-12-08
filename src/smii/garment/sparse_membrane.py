@@ -52,6 +52,9 @@ def stitch_metric(node_count,terms):
     from .consistent_physics import ConsistentSeam
     H=sparse.csc_matrix((3*node_count,3*node_count))
     for term in terms:
+        if hasattr(term,'mechanical_metric'):
+            H=H+term.mechanical_metric()
+            continue
         if isinstance(term,ConsistentSeam):
             H=H+term.mechanical_metric()
             continue
