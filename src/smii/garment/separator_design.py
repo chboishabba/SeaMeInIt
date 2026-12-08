@@ -6,6 +6,7 @@ cell boundary remains a whole factor. Node identity, not proximity, glues
 the states. All declared options must fit the explicit enumeration budget.
 """
 from fractions import Fraction
+from collections import Counter
 from dataclasses import dataclass
 from itertools import product
 import json
@@ -224,25 +225,23 @@ def compile_nodal_design(uv, faces, candidates, laws, conductance, *,
                 groups.setdefault(p[:j]+(k,),[])
                 owned.setdefault(p[:j]+(k,),[])
         owned.setdefault(p,[]).append(factor)
-    all_faces=set(range(len(faces)))
-    def nodes(ids):
-        return set(map(int,faces[list(ids)].ravel())) if ids else set()
-    support={p:nodes(ids) for p,ids in groups.items()}
-    # Propagate factor scopes upward. Any occurrence outside a subtree
-    # must remain in its trace. A parent can own variables not present
-    # in any child (e.g. an otherwise empty geometry cell).
-    for p,fs in owned.items():
-        for j in range(len(p)+1):
-            for factor in fs:
-                support[p[:j]].update(factor.nodes)
-    separators={}
+    # Count incidences only at their actual owners. A node is on a
+    # separator iff at least one of its occurrences lies outside the
+    # subtree. This replaces repeated global face/factor scans.
+    counts={p:Counter() for p in groups}
     for p,ids in groups.items():
-        outside=nodes(all_faces-set(ids))
-        for q,fs in owned.items():
-            if q[:len(p)]!=p:
-                for factor in fs:
-                    outside.update(factor.nodes)
-        separators[p]=tuple(sorted(support[p]&outside))
+        if p+(0,) not in groups:
+            for fid in ids:
+                counts[p].update(map(int,faces[fid]))
+        for factor in owned[p]:
+            counts[p].update(factor.nodes)
+    for p in sorted(groups,key=lambda a:(-len(a),a)):
+        if p:
+            counts[p[:-1]].update(counts[p])
+    global_count=counts[()]
+    support={p:set(c) for p,c in counts.items()}
+    separators={p:tuple(sorted(v for v,k in c.items() if k<global_count[v]))
+                for p,c in counts.items()}
     tables={}
     options={}
     trials=0
