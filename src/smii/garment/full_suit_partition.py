@@ -375,6 +375,16 @@ class FullSuitPartitioner:
                 return None,{"promotion":0,"blocker":"no_generated_disk_candidate"}
         elif cut_generation is not None:
             raise ValueError("choose supplied cuts or generated whole-domain family")
+        seam_line=(solver_policy or {}).get("seam_line_law")
+        if seam_line is not None:
+            from .seam_calibration import CalibratedSeamLine
+            if not isinstance(seam_line,CalibratedSeamLine):
+                raise ValueError("expected calibrated seam line")
+            if seam_line.evidence["seam_process"]!=self.config.seam_type:
+                raise ValueError("selected sewing process differs from measured seam coupon")
+            for roster in (calibrated_materials,calibrated_sheets):
+                if roster is not None and any(m.evidence["material_lot"]!=seam_line.evidence["material_lot"] for m in roster.values()):
+                    raise ValueError("seam and fabric coupons have different material lots")
         if calibrated_materials is not None or calibrated_sheets is not None:
             from .material_calibration import CalibratedMembrane,CalibratedSheet
             materials=None if calibrated_materials is None else dict(calibrated_materials)
