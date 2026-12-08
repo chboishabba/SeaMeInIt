@@ -40,6 +40,8 @@ def _bary(tri, x):
 
 @dataclass(frozen=True)
 class CommonRefinement:
+    source_uv: np.ndarray
+    target_uv: np.ndarray
     source_faces: np.ndarray
     target_faces: np.ndarray
     source_mass: np.ndarray
@@ -80,6 +82,18 @@ class CommonRefinement:
         for i,j,bs,bt in self.cells:
             err=np.max(np.abs(bs@s[self.source_faces[i]]-bt@t[self.target_faces[j]]))
             error[j]=max(error[j],err)
+        return error
+
+
+    def nodal_error_envelope(self, source, target):
+        """Every target vertex bounds all incident face transfer discrepancies.
+
+        Thus P1 interpolation of this envelope bounds the source/target
+        difference throughout the common refinement, not just at vertices.
+        """
+        face_error=self.error_by_target_face(source,target)
+        error=np.zeros(len(self.target_mass))
+        np.maximum.at(error,self.target_faces.ravel(),np.repeat(face_error,3))
         return error
 
 
@@ -141,4 +155,4 @@ def build_common_refinement(source_uv,source_faces,target_uv,target_faces, *,
     np.linalg.cholesky(Mt)
     for a in (Ms,Mt,C):
         a.setflags(write=False)
-    return CommonRefinement(sf,tf,Ms,Mt,C,tuple(cells),chart_id)
+    return CommonRefinement(su,tu,sf,tf,Ms,Mt,C,tuple(cells),chart_id)
