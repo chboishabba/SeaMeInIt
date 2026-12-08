@@ -241,9 +241,15 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
         stiffness=np.array(cfg.pop("stiffness_n_per_m"),dtype=float,copy=True)
         mu=np.array(cfg.pop("mu"),dtype=float,copy=True)
         reaction_tol=float(cfg.pop("reaction_tolerance_n"))
+        normal_mode=cfg.pop("normal_load_mode","prescribed")
+        reaction_budget=cfg.pop("max_reaction_iterations",8)
+        relaxation=float(cfg.pop("reaction_relaxation",1.))
         friction_steps=tuple((tuple(key),np.array(load,dtype=float,copy=True))
                              for key,load in cfg.pop("steps"))
-        if (cfg or not policy.get("surface_policy") or
+        if (cfg or normal_mode not in ("prescribed","coupled")
+                or type(reaction_budget) is not int or reaction_budget<1
+                or not np.isfinite(relaxation) or not 0<relaxation<=1
+                or not policy.get("surface_policy") or
                 face_ids.shape!=(count,) or face_ids.dtype.kind not in "iu" or np.any(face_ids<0)
                 or stiffness.shape!=(count,) or mu.shape!=(count,)
                 or not np.isfinite(stiffness).all() or not np.isfinite(mu).all()
@@ -353,33 +359,44 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
                 "previous_temperature_k":previous_temperature,"dt_s":thermal_steps[step_index][1]}
             try:
                 tangential=None
-                if friction_steps is not None:
-                    from .friction_history import TangentialReturn
-                    body,bf=src["body_surface"]
-                    tangential=TangentialReturn.bind(body,bf,face_ids[order],row.xyz_m[order],
-                        transfer.distribute(stiffness),transfer.distribute(friction_steps[step_index][1]),
-                        mu[order],previous_friction)
-                result=solve_coupled_cut(domain,uv,row.xyz_m[order],laws,conductivity,
-                    applied,src["free_mask"][order],fixed,heat,separator,
-                    thermal_step=step,tangential_return=tangential,
-                    lower_bound_m=None if lower is None else lower[order],
-                    body_surface=src.get("body_surface"),lagged_friction=friction,**policy)
+                normal_guess=None if friction_steps is None else transfer.distribute(friction_steps[step_index][1])
+                budget=reaction_budget if friction_steps is not None and normal_mode=="coupled" else 1
+                for reaction_iteration in range(budget):
+                    if friction_steps is not None:
+                        from .friction_history import TangentialReturn
+                        body,bf=src["body_surface"]
+                        tangential=TangentialReturn.bind(body,bf,face_ids[order],row.xyz_m[order],
+                            transfer.distribute(stiffness),normal_guess,mu[order],previous_friction)
+                    result=solve_coupled_cut(domain,uv,row.xyz_m[order],laws,conductivity,
+                        applied,src["free_mask"][order],fixed,heat,separator,
+                        thermal_step=step,tangential_return=tangential,
+                        lower_bound_m=None if lower is None else lower[order],
+                        body_surface=src.get("body_surface"),lagged_friction=friction,**policy)
+                    if not result["converged"]:
+                        return None
+                    if tangential is None:
+                        break
+                    balance=result["mechanical"]["balance"]
+                    actual=tangential.normal_reactions(result["xyz_m"],result["surface_cage"],balance,
+                        face_ids[order],tolerance_n=reaction_tol)
+                    if (np.all(np.abs(actual-normal_guess)<=reaction_tol)
+                            and np.array_equal(actual>0,normal_guess>0)):
+                        previous_friction=tangential.state(result["xyz_m"])
+                        previous_friction["body_face_ids"]=face_ids[order].copy()
+                        previous_friction["actual_normal_reaction_n"]=actual
+                        previous_friction["reaction_tolerance_n"]=reaction_tol
+                        previous_friction["reaction_iterations"]=reaction_iteration+1
+                        result["friction_state"]=previous_friction
+                        break
+                    if normal_mode=="prescribed":
+                        return None
+                    # Re-solve the SAME increment from its unchanged
+                    # predecessor. Never commit plastic state mid-iteration.
+                    normal_guess=np.where(actual==0,0.,(1-relaxation)*normal_guess+relaxation*actual)
+                else:
+                    return None
             except (ValueError,np.linalg.LinAlgError):
                 return None
-            if not result["converged"]:
-                return None
-            if tangential is not None:
-                try:
-                    balance=result["mechanical"]["balance"]
-                    actual=tangential.verify_reactions(result["xyz_m"],result["surface_cage"],balance,
-                        face_ids[order],tolerance_n=reaction_tol)
-                    previous_friction=tangential.state(result["xyz_m"])
-                    previous_friction["body_face_ids"]=face_ids[order].copy()
-                    previous_friction["actual_normal_reaction_n"]=actual
-                    previous_friction["reaction_tolerance_n"]=reaction_tol
-                    result["friction_state"]=previous_friction
-                except ValueError:
-                    return None
             if seam_line is not None and not seam_line.admits(result["xyz_m"],result["thermal"]["temperature_k"],assembly["seam_node_pairs"]):
                 return None
             # Reopen consumer geometry in original source order, but retain
@@ -432,7 +449,7 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
                 "seam_calibration":None if seam_line is None else deepcopy(seam_line.evidence),
                 "seam_quadrature":policy.get("seam_quadrature","lumped") if seam_line is not None else None,
                 "incident_guard":bool((policy.get("surface_policy") or {}).get("incident_guard",False)),
-                "friction_scope":None if friction_steps is None else "fixed body-face rate-independent return map, prescribed normal load checked against cage",
+                "friction_scope":None if friction_steps is None else f"fixed body-face rate-independent return map, {normal_mode} normal load checked against cage",
                 "history_energy_j":tuple(energy),"history_dissipation_j":tuple(dissipated),"histories":tuple(reports),"promotion":0}
     return evaluate
 
