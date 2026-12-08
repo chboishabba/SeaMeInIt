@@ -94,8 +94,14 @@ def export_full_suit_svg(
     pattern: FullSuitPattern,
     nesting: NestingResult,
     title: str = "SMII Full-Suit Manufacturing Pattern Layout",
+    *, strict_layout=None,
 ) -> str:
     """Render a nested full-suit vector SVG cutting pattern with allowances, grainlines, and scale bar."""
+    if strict_layout is not None:
+        from .selected_export import selected_primitives,render_selected_svg
+        if nesting is not strict_layout["nesting"]:
+            raise ValueError("strict SVG must use the retained selected nesting")
+        return render_selected_svg(selected_primitives(pattern,strict_layout))
     total_w = nesting.fabric_width_mm
     total_h = nesting.fabric_length_mm
 
