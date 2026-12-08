@@ -320,6 +320,7 @@ def write_selected_layout(pattern,report,output_dir,*,tolerance_mm=1e-7):
         actual=list(zip(assembly["ordinal"],assembly["pose_id"],assembly["weight"]))
         if roster!=actual:
             raise ValueError("selected export lost original admitted history roster")
+    calibration=report["evaluation"]["process_evaluation"].get("material_calibration")
     registration=report.get("registered_body_transport")
     if registration is not None and registration["target_carrier_sha256"]!=report.get("body_carrier_sha256"):
         raise ValueError("selected registered body carrier changed")
@@ -352,6 +353,7 @@ def write_selected_layout(pattern,report,output_dir,*,tolerance_mm=1e-7):
         manifest={"schema":"smii.selected_layout.v1","promotion":0,
             "source_mesh_sha256":pattern.source_mesh_sha256,"units":"mm",
             "registered_body_transport":registration,
+            "material_calibration":calibration,
             "coordinate_system":"Cartesian sheet; SVG y=height-y",
             "sheet_mm":[geometry["width_mm"],geometry["height_mm"]],
             "grain_scope":geometry["grain_scope"],"grain_policy":grain_record,
