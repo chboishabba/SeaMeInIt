@@ -1,0 +1,108 @@
+"""Native ROM transport to an independently authorized body.
+
+JMD/DASHI integration of existing P1 common-chart and moving-anchor owners.
+The supplied common chart is a registration input, not a nearest-neighbour
+anatomical inference. Single globally covered chart, numerical bounds only.
+"""
+from dataclasses import dataclass
+import numpy as np
+from shapely.geometry import Point,Polygon
+from shapely.strtree import STRtree
+from .body_cloth_map import BodyClothMap
+from .common_refinement import build_common_refinement,_bary
+from .material_geometry import triangles,frame,deformation_stretches
+
+
+@dataclass(frozen=True)
+class RegisteredBodyTransport:
+    native_vertices: np.ndarray
+    native_faces: np.ndarray
+    target_vertices: np.ndarray
+    target_faces: np.ndarray
+    anchors: BodyClothMap
+    overlay: object
+    provenance: str
+    max_offset_m: float
+    min_stretch: float
+    max_stretch: float
+
+    @classmethod
+    def bind(cls,native_vertices,native_faces,target_vertices,target_faces,
+             native_uv,target_uv,*,chart_id,provenance,max_offset_m,
+             min_stretch,max_stretch,max_nodes=100000,max_pairs=1000000):
+        if (not isinstance(provenance,str) or not provenance.strip()
+                or not np.isfinite([max_offset_m,min_stretch,max_stretch]).all()
+                or max_offset_m<0 or not 0<min_stretch<=1<=max_stretch):
+            raise ValueError("explicit registered body bounds and provenance required")
+        v=np.array(native_vertices,dtype=float,copy=True)
+        f=np.array(native_faces,copy=True)
+        x=np.array(target_vertices,dtype=float,copy=True)
+        g=np.array(target_faces,copy=True)
+        a=triangles(v,f)
+        if not frame(a)[-1].all() or not frame(triangles(x,g))[-1].all():
+            raise ValueError("singular registered body reference")
+        overlay=build_common_refinement(native_uv,f,target_uv,g,chart_id=chart_id,
+            max_nodes=max_nodes,max_pairs=max_pairs,backend="sparse")
+        if len(v)!=len(overlay.source_uv) or len(x)!=len(overlay.target_uv):
+            raise ValueError("registration chart carrier mismatch")
+        # Exact-in-model material addresses from the declared chart, never
+        # closest points in 3D. Shared-edge ties use the lowest face ID.
+        uv=overlay.source_uv[f]
+        tree=STRtree([Polygon(t) for t in uv])
+        ids=[]; weights=[]; residual=[]
+        for p,y in zip(overlay.target_uv,x):
+            possible=sorted(map(int,tree.query(Point(p))))
+            found=None
+            for i in possible:
+                w=_bary(uv[i],p[None])[0]
+                if np.min(w)>=-1e-12 and np.max(w)<=1+1e-12:
+                    w=np.clip(w,0,1); w/=w.sum()
+                    found=(i,w)
+                    break
+            if found is None:
+                raise ValueError("target vertex lacks registered chart address")
+            i,w=found
+            e,h,n,area,_=frame(a[i:i+1])
+            delta=y-w@a[i]
+            if np.linalg.norm(delta)>max_offset_m:
+                raise ValueError("registered reference offset exceeds bound")
+            r=np.linalg.solve(np.column_stack((e[0],h[0],n[0]/area[0])),delta)
+            ids.append(i); weights.append(w); residual.append(r)
+        anchors=BodyClothMap.bind(v,f,x,np.array(ids),np.array(weights),
+                                  np.array(residual),tolerance_m=1e-9)
+        if not np.allclose(anchors.scalar(overlay.source_uv),overlay.target_uv,rtol=0,atol=1e-10):
+            raise ValueError("registered material address readback refused")
+        # Compare both physical P1 surfaces over each actual overlay cell.
+        # Norm of their affine difference attains its maximum at a vertex.
+        for i,j,bs,bt in overlay.cells:
+            if np.max(np.linalg.norm(bs@v[f[i]]-bt@x[g[j]],axis=1))>max_offset_m:
+                raise ValueError("registered whole-chart reference offset exceeds bound")
+        for z in (v,f,x,g):
+            z.setflags(write=False)
+        return cls(v,f,x,g,anchors,overlay,provenance,float(max_offset_m),
+                   float(min_stretch),float(max_stretch))
+
+    def validate_native(self,vertices,faces):
+        if not np.array_equal(vertices,self.native_vertices) or not np.array_equal(faces,self.native_faces):
+            raise ValueError("registered transport source changed")
+
+    def pose(self,posed):
+        y=self.anchors.geometry(posed)
+        stretches=deformation_stretches(self.target_vertices,y,self.target_faces)
+        if (np.min(stretches)<self.min_stretch or np.max(stretches)>self.max_stretch):
+            raise ValueError("registered target pose outside declared stretch bounds")
+        return y
+
+    def proxy(self,values):
+        """Nodal kinematic sensitivity only, never an integrated physical load."""
+        return self.anchors.scalar(values)
+
+    def evidence(self):
+        from ..garment.history_physics import carrier_digest
+        return {"scope":"declared common-chart moving-anchor registration",
+                "chart_id":self.overlay.chart_id,"provenance":self.provenance,
+                "native_carrier_sha256":carrier_digest(self.native_vertices,self.native_faces),
+                "target_carrier_sha256":carrier_digest(self.target_vertices,self.target_faces),
+                "max_reference_offset_m":self.max_offset_m,
+                "target_stretch_bounds":[self.min_stretch,self.max_stretch],
+                "promotion":0}
