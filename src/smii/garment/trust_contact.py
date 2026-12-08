@@ -255,8 +255,18 @@ class MovingSurfaceContact:
                         raise ValueError("contact near pair budget exceeded")
                     if incident:
                         from .incident_contact import incident_pair_clearance
-                        if not incident_pair_clearance(a[i],a[i],tri[j],tri[j],self.adjacency[i],self.adjacency[j],max_depth=0,tolerance_m=self.numerical_slack_m):
+                        n=incident_pair_clearance(a[i],a[i],tri[j],tri[j],self.adjacency[i],self.adjacency[j],max_depth=0,tolerance_m=self.numerical_slack_m,return_static_normal=True)
+                        if n is None:
                             raise ValueError("incident surface separation refused")
+                        # The current separating feature plane supplies a
+                        # zero-gap relative constraint for DISTINCT sewn
+                        # corners. True shared nodes need no reaction row.
+                        # Swept nonshared-interior admission remains independent.
+                        for k in sorted(set(self.adjacency[i])&set(self.adjacency[j])):
+                            v=int(self.faces[i][np.flatnonzero(self.adjacency[i]==k)[0]])
+                            w=int(self.faces[j][np.flatnonzero(self.adjacency[j]==k)[0]])
+                            if v!=w:
+                                add((v,w),(n,-n),0.,("incident",i,j,v,w))
                         continue
                     gap,n=separating_axis(a[i],tri[j])
                     if n is None or gap<self.clearance_m-self.numerical_slack_m:
