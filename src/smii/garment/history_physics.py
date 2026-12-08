@@ -106,6 +106,16 @@ def bind_rom_histories(aggregation, projector, source_histories, required_fields
                 "heat_w":_array(raw["heat_w"],(n,)),
                 "fixed_k":MappingProxyType(dict(raw["fixed_k"])),
                 "separator":tuple(raw["separator"])}
+        if "body_surface" in raw:
+            from ..meshing.material_geometry import triangles,frame
+            body,faces=raw["body_surface"]
+            body=np.array(body,dtype=float,copy=True)
+            faces=np.array(faces,copy=True)
+            if not frame(triangles(body,faces))[-1].all():
+                raise ValueError("singular history body surface")
+            body.setflags(write=False)
+            faces.setflags(write=False)
+            source["body_surface"]=(body,faces)
         if "lower_bound_m" in raw:
             lower=np.array(raw["lower_bound_m"],dtype=float,copy=True)
             if lower.shape!=(n,3) or np.isnan(lower).any() or np.isposinf(lower).any():
@@ -146,8 +156,8 @@ def assembly_source_order(domain, assembly, n):
 def history_evaluator(bound, history_gate, conductance_for_design, solver_policy=None):
     """Evaluate every admitted history before weighting the actual solved energy."""
     policy=dict(solver_policy or {})
-    if "lower_bound_m" in policy:
-        raise ValueError("contact bounds belong to the individual source history")
+    if "lower_bound_m" in policy or "body_surface" in policy or "shell_reference_xyz" in policy:
+        raise ValueError("contact and reference geometry belong to source history/candidate")
 
     def evaluate(design_id,domain,uv,laws,motions,weights):
         if (len(motions)!=len(bound) or not np.array_equal(motions,np.stack([b.xyz_m for b in bound]))
@@ -174,11 +184,15 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
             fixed={int(inverse[v]):t for v,t in src["fixed_k"].items()}
             separator=[int(inverse[v]) for v in src["separator"]]
             lower=src.get("lower_bound_m")
+            # Candidate material rest is independent of posed body geometry.
+            # For curved rest use a separately supplied source rest producer;
+            # a preferred angle is explicit in this finite route.
             try:
                 result=solve_coupled_cut(domain,uv,row.xyz_m[order],laws,conductivity,
                     src["applied_n"][order],src["free_mask"][order],fixed,
                     src["heat_w"][order],separator,
-                    lower_bound_m=None if lower is None else lower[order],**policy)
+                    lower_bound_m=None if lower is None else lower[order],
+                    body_surface=src.get("body_surface"),**policy)
             except (ValueError,np.linalg.LinAlgError):
                 return None
             if not result["converged"]:
@@ -191,7 +205,8 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
             result["seam_source_edges"]=tuple(sorted(domain.seam_pairs))
             if not history_gate(row,deepcopy(result)):
                 return None
-            e=float(result["mechanical"]["response"]["energy_j"].sum())
+            response=result["mechanical"]["response"]
+            e=float(response.get("total_stored_energy_j",response["energy_j"].sum()))
             if not np.isfinite(e) or e<0:
                 raise ValueError("invalid solved material energy")
             energy.append(e)
