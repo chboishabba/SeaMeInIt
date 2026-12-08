@@ -235,7 +235,7 @@ def selected_assembly_arrays(pattern,physical,*,tolerance_mm):
     seen=set()
     for c,m in zip(pattern.charts,maps):
         if (m.shape!=(len(c.uv_mm),) or m.dtype.kind not in "iu" or np.any(m<0)
-                or np.any(m>=n) or len(set(m))!=len(m)):
+                or np.any(m>=n)):
             raise ValueError("invalid selected chart assembly map")
         for v,s in zip(m,c.source_vertex_ids):
             if source[v] not in (-1,s):
@@ -248,6 +248,23 @@ def selected_assembly_arrays(pattern,physical,*,tolerance_mm):
             _close(rest[fid]*1000.,c.uv_mm[local],tolerance_mm)
     if seen!=set(range(len(faces))) or np.any(source<0):
         raise ValueError("selected assembly coverage incomplete")
+    by_chart={c.chart_id:m for c,m in zip(pattern.charts,maps)}
+    expected=set()
+    for seam in pattern.seams:
+        left,right=seam.left,seam.right
+        if (not left.local_half_edges or len(left.local_half_edges)!=len(right.local_half_edges)
+                or left.source_edge_ids!=right.source_edge_ids[::-1]):
+            raise ValueError("selected assembly seam side identity changed")
+        u=by_chart[left.chart_id][list(left.local_half_edges)]
+        v=by_chart[right.chart_id][list(right.local_half_edges[::-1])]
+        for a,b in zip(u,v):
+            if first["ideal_weld"]:
+                if a!=b:
+                    raise ValueError("selected ideal seam is not welded")
+            elif a!=b:
+                expected.add(tuple(sorted((int(a),int(b)))))
+    if len(pairs)!=len(expected) or {tuple(sorted(map(int,p))) for p in pairs}!=expected:
+        raise ValueError("selected assembly seam links changed")
     keys=[]
     xyz=[]
     temp=[]
@@ -298,6 +315,11 @@ def write_selected_layout(pattern,report,output_dir,*,tolerance_mm=1e-7):
     geometry=selected_primitives(pattern,layout,tolerance_mm=tolerance_mm)
     physical=report["evaluation"].get("assembled_physics")
     assembly=None if physical is None else selected_assembly_arrays(pattern,physical,tolerance_mm=tolerance_mm)
+    if assembly is not None and "admitted_history_demand" in report:
+        roster=[(int(r["ordinal"]),str(r["pose_id"]),float(r["weight"])) for r in report["admitted_history_demand"]]
+        actual=list(zip(assembly["ordinal"],assembly["pose_id"],assembly["weight"]))
+        if roster!=actual:
+            raise ValueError("selected export lost original admitted history roster")
     target=Path(output_dir)
     target.parent.mkdir(parents=True,exist_ok=True)
     if target.exists():
