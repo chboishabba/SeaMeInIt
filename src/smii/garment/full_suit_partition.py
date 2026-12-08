@@ -368,7 +368,8 @@ class FullSuitPartitioner:
         source=produce_cloth_histories(body_vertices,body_faces,cloth_vertices,
             cloth_faces,correspondence,aggregation,projector,body_histories,
             required_fields,boundary_conditions,reference_tolerance_m=reference_tolerance_m,
-            common_refinement=common_refinement)
+            common_refinement=common_refinement,
+            retain_body_surface=(policy.get("solver_policy") or {}).get("surface_policy") is not None)
         pattern,report=self.partition_from_rom_histories(cloth_vertices,cloth_faces,
             source["aggregation"],source["projector"],source["source_histories"],
             required_fields,cuts,forbidden_edges,designs,**policy)
