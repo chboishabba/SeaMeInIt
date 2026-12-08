@@ -13,7 +13,7 @@ from .history_physics import carrier_digest, bind_rom_histories
 
 def produce_cloth_histories(body_vertices,body_faces,cloth_vertices,cloth_faces,
         correspondence,aggregation,projector,body_histories,required_fields,
-        boundary_conditions,*,reference_tolerance_m,common_refinement=None):
+        boundary_conditions,*,reference_tolerance_m,common_refinement=None,retain_body_surface=False):
     fields=tuple(required_fields)
     if (not fields or len(set(fields))!=len(fields) or not callable(boundary_conditions)
             or not np.isfinite(reference_tolerance_m) or reference_tolerance_m<0):
@@ -85,11 +85,13 @@ def produce_cloth_histories(body_vertices,body_faces,cloth_vertices,cloth_faces,
         origin=bc.pop("provenance",None)
         if not isinstance(origin,str) or not origin.strip():
             raise ValueError("physical boundary conditions require provenance")
-        if set(bc)&{"xyz_m","demand","source_carrier_sha256","demand_transfer_error"}:
+        if set(bc)&{"xyz_m","demand","source_carrier_sha256","demand_transfer_error","body_surface"}:
             raise ValueError("boundary policy cannot replace geometry or demand")
         provenance[key]=origin
         histories[key]={**bc,"source_carrier_sha256":cloth_digest,
                         "xyz_m":xyz,"demand":demand,"demand_transfer_error":transfer_error}
+        if retain_body_surface:
+            histories[key]["body_surface"]=(pose.copy(),np.array(body_faces,copy=True))
     bound=bind_rom_histories(ca,cp,histories,fields,len(cloth_vertices),
                               source_carrier_sha256=cloth_digest)
     return {"aggregation":ca,"projector":cp,"source_histories":histories,
