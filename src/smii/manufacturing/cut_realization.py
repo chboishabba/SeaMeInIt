@@ -12,7 +12,7 @@ def compile_cut_realization(domain,uv_m,*,seam_allowance_mm,opening_allowance_mm
                             fabric_width_mm,clearance_mm,notch_depth_mm=0.,
                             seam_type="overlock",allowed_rotations_deg=(0,180),
                             chart_grain_angles_rad=None,sheet_warp_angle_rad=None,
-                            grain_tolerance_rad=None):
+                            grain_tolerance_rad=None,coverage_padding_mm=1e-8):
     """Strict finite sewing route, with paired source-parameter notch marks.
 
     The process producer owns the declared widths, fabric and rotations.
@@ -56,6 +56,7 @@ def compile_cut_realization(domain,uv_m,*,seam_allowance_mm,opening_allowance_mm
     charts=[]
     contours={}
     widths={}
+    padding={}
     for i,(chart,uv) in enumerate(zip(domain.charts,uv_m)):
         if not chart.is_disk or len(chart.boundary_cycles)!=1:
             raise ValueError("strict sewing requires actual disk chart")
@@ -63,7 +64,8 @@ def compile_cut_realization(domain,uv_m,*,seam_allowance_mm,opening_allowance_mm
         loop=chart.boundary_cycles[0]
         w=[seam_allowance_mm if (i,a,b) in seam_edges else opening_allowance_mm
            for a,b in zip(loop,loop[1:]+loop[:1])]
-        allowance=strict_variable_allowance(u[list(loop)],w)
+        allowance=strict_variable_allowance(u[list(loop)],w,coverage_padding_mm=coverage_padding_mm)
+        padding[ids[i]]=allowance["coverage_padding_mm"]
         contours[ids[i]]=allowance["cut_contour_mm"]
         widths[ids[i]]=allowance["edge_width_mm"]
         charts.append(PatternChart(ids[i],ids[i],np.asarray(chart.source_face_ids),
@@ -128,7 +130,7 @@ def compile_cut_realization(domain,uv_m,*,seam_allowance_mm,opening_allowance_mm
     if nesting.unplaced_chart_ids or nesting.collision_count:
         return None
     return {"charts":charts,"seams":seams,"cut_contours_mm":contours,
-            "edge_width_mm":widths,"notch_pairs":tuple(notch_pairs),"nesting":nesting,
+            "edge_width_mm":widths,"coverage_padding_mm":padding,"notch_pairs":tuple(notch_pairs),"nesting":nesting,
             "grain_policy":grain,
             "fabric_area_m2":nesting.fabric_width_mm*nesting.fabric_length_mm/1e6,
             "promotion":0}
