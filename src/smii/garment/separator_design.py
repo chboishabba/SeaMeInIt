@@ -207,6 +207,8 @@ def solve_thermal_separator(xyz, faces, conductance, fixed_k, heat_w, separator,
             "consistent_seam_gauss_heat_w":None if consistent_seam is None else consistent_seam.heat_flux(t),
             "storage_rate_w":rate*(t-old) if transient else np.zeros(n),
             "thermal_dt_s":dt_s if transient else None,
+            "capacity_j_per_k":cap.copy() if transient else None,
+            "previous_temperature_k":old.copy() if transient else None,
             "interior":tuple(i),"separator":tuple(b),"promotion":0}
 
 
