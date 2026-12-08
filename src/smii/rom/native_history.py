@@ -4,7 +4,7 @@ from tempfile import NamedTemporaryFile
 import json
 import os
 import numpy as np
-from ..meshing.material_geometry import triangles, frame
+from ..meshing.material_geometry import triangles, frame, deformation_stretches
 
 
 def write_native_history(path, neutral_vertices, native_faces, rows, rejected,
@@ -38,6 +38,8 @@ def write_native_history(path, neutral_vertices, native_faces, rows, rejected,
             or not all(np.isfinite(a).all() for a in (poses,fields,weights))
             or np.any(weights<0)):
         raise ValueError("incomplete or invalid native roster")
+    if any(np.any(deformation_stretches(v,pose,faces)[:,1]<=1e-12) for pose in poses):
+        raise ValueError("singular native posed material deformation")
     meta={"schema":"smii.native_rom_history.v1",
           "field_semantics":"kinematic seam_sensitivity proxy, not physical demand",
           "admission":"sampler legality only",
@@ -86,13 +88,15 @@ def read_native_history(path):
             or not all(np.isfinite(a[key]).all() for key in
                        ("weight","posed_vertices","seam_sensitivity"))):
         raise ValueError("invalid native history roster or arrays")
+    if any(np.any(deformation_stretches(v,pose,f)[:,1]<=1e-12) for pose in a["posed_vertices"]):
+        raise ValueError("singular native posed material deformation")
     for value in a.values():
         value.setflags(write=False)
     return {**a,"meta":meta}
 
 
 def aggregate_native_history(path, projector, *, required_fields,
-                             demand_provider, observations_provider, gate):
+                             demand_provider, observations_provider, gate,sequence_policy=None):
     """Recover original ordinals after native legality and original PDA gating.
 
     Demand and gate observations must be supplied independently. The native
@@ -108,6 +112,11 @@ def aggregate_native_history(path, projector, *, required_fields,
             or not callable(demand_provider) or not callable(observations_provider)):
         raise ValueError("explicit physical demand, observations and admission gate required")
     bundle=read_native_history(path)
+    if sequence_policy not in (None,"sampler_admitted"):
+        raise ValueError("invalid native sequence policy")
+    if (bundle["meta"]["rejected"] and "seam_tear_risk_dynamic" in gate.rules
+            and sequence_policy!="sampler_admitted"):
+        raise ValueError("native gaps require explicit sampler-admitted fatigue clock")
     v,f=bundle["neutral_vertices"],bundle["native_faces"]
     if (projector.basis.vertices is None
             or not np.array_equal(projector.basis.vertices,v)
@@ -126,6 +135,12 @@ def aggregate_native_history(path, projector, *, required_fields,
         demand={field:np.array(raw[field],dtype=float,copy=True) for field in fields}
         fits={field:projector.fit_field(value) for field,value in demand.items()}
         obs=observations_provider(key,pose.copy())
+        from collections.abc import Mapping
+        if (not isinstance(obs,Mapping) or any(not isinstance(k,str) or
+                not isinstance(v,(int,float,bool,np.number,np.bool_)) or not np.isfinite(v)
+                for k,v in obs.items())):
+            raise ValueError("invalid native PDA observations")
+        obs={k:bool(v) if isinstance(v,(bool,np.bool_)) else float(v) for k,v in obs.items()}
         samples.append(RomSample(key[1],{field:fit["coefficients"] for field,fit in fits.items()},
                            observations=obs,weight=float(weight)))
         actual.append({"source_carrier_sha256":digest,"xyz_m":pose.copy(),"demand":demand})
@@ -148,4 +163,6 @@ def aggregate_native_history(path, projector, *, required_fields,
     by_original={int(i):row for i,row in zip(ids,actual)}
     histories={(t.ordinal,t.pose_id):by_original[t.ordinal] for t in terms[fields[0]]}
     return {"aggregation":result,"body_histories":histories,"reference_vertices":v,
-            "reference_faces":f,"native_metadata":bundle["meta"],"promotion":0}
+            "reference_faces":f,"native_metadata":bundle["meta"],
+            "pda_sequence_scope":"ordered sampler-admitted subsequence; native gaps are not elapsed-time samples",
+            "promotion":0}
