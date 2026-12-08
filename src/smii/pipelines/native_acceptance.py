@@ -113,6 +113,11 @@ def _worker(case_path,root):
                 materials=case.get(key)
                 if materials is not None and (not materials or any(not isinstance(m,kind) or m.evidence["scope"]!="measured_coupon" for m in materials.values())):
                     raise ValueError("personal asset cannot consume synthetic coupon calibration")
+        seam=(case.get("solver_policy") or {}).get("seam_line_law")
+        if scope=="personal_asset" and seam is not None:
+            from smii.garment.seam_calibration import CalibratedSeamLine
+            if not isinstance(seam,CalibratedSeamLine) or seam.evidence["scope"]!="measured_coupon":
+                raise ValueError("personal asset cannot consume synthetic seam coupon calibration")
         archive=Path(case["archive"]).resolve(strict=True)
         case["archive"]=archive
         archive_hash=_file_hash(archive)
