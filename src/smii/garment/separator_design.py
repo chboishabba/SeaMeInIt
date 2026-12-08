@@ -549,8 +549,19 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
     if surface_policy is not None:
         if body_surface is None:
             raise ValueError("surface policy requires actual body surface")
-        from .surface_contact import compile_surface_cage
-        cage=compile_surface_cage(x,faces,body_surface[0],body_surface[1],**dict(surface_policy))
+        sp=dict(surface_policy)
+        backend=sp.pop("backend","dense")
+        if backend=="trust":
+            from .trust_contact import MovingSurfaceContact
+            if "seam_node_pairs" in sp:
+                raise ValueError("contact seam incidence must come from actual assembly")
+            cage=MovingSurfaceContact(x,faces,body_surface[0],body_surface[1],
+                seam_node_pairs=assembly["seam_node_pairs"] if compliant else None,**sp)
+        elif backend=="dense":
+            from .surface_contact import compile_surface_cage
+            cage=compile_surface_cage(x,faces,body_surface[0],body_surface[1],**sp)
+        else:
+            raise ValueError("unknown surface contact backend")
     friction=()
     if lagged_friction is not None:
         from .shell_energy import LaggedFriction
@@ -615,9 +626,13 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
         # coordinate. It never changes material rest coordinates or identity.
         axes=np.argsort(-np.ptp(x,axis=0),kind="stable")[:2]
         partition_uv=x[:,axes]
+        finite_cage=cage.snapshot(x) if hasattr(cage,'snapshot') else cage
+        if hasattr(cage,'snapshot'):
+            candidates=[a[np.max(np.abs(a[:,:3]-x[i]),axis=1)<=cage.trust_radius_m]
+                        for i,a in enumerate(candidates)]
         fs,shift=physical_nodal_factors(len(x),hinge=hinge,stitch=stitch,
             seam_conductance_w_per_k=seam_conductance_w_per_k,
-            thermal_scale_j_per_wk=scale,cage=cage,friction=friction[0] if friction else None,
+            thermal_scale_j_per_wk=scale,cage=finite_cage,friction=friction[0] if friction else None,
             applied_n=applied_n,heat_w=heat_w,candidates=candidates)
         refinement=refine_nodal_design(partition_uv,faces,candidates,laws,conductance,
             face_rest_uv=assembly["face_rest_uv"],thermal_scale_j_per_wk=scale,
@@ -627,6 +642,8 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
             # Thermal is solved again at the proposed geometry; the finite
             # surrogate is not promoted into a coupled equilibrium result.
             try:
+                if hasattr(cage,'validate_transition'):
+                    cage.validate_transition(x,proposed)
                 proposed_t=thermal(proposed)
                 mechanical(proposed,proposed_t["temperature_k"],0)
             except (ValueError,np.linalg.LinAlgError):
@@ -704,9 +721,17 @@ def physical_nodal_factors(node_count, *, hinge=None, stitch=None,
         if cage.node_count!=node_count:
             raise ValueError("contact factor carrier mismatch")
         for i,(row,rhs) in enumerate(zip(cage.matrix,cage.offset)):
-            r=row.reshape(node_count,3)
-            ids=tuple(np.flatnonzero(np.any(r!=0,axis=1)))
-            w=r[list(ids)].copy()
+            if hasattr(row,'tocsr'):
+                row=row.tocsr()
+                ids=tuple(sorted(set(row.indices//3)))
+                w=np.zeros((len(ids),3))
+                lookup={v:j for j,v in enumerate(ids)}
+                for col,value in zip(row.indices,row.data):
+                    w[lookup[col//3],col%3]=value
+            else:
+                r=row.reshape(node_count,3)
+                ids=tuple(np.flatnonzero(np.any(r!=0,axis=1)))
+                w=r[list(ids)].copy()
             add(f"contact:{i}",ids,lambda z,w=w,h=rhs:
                 0 if np.sum(w*z[:,:3])>=h-cage.numerical_slack_m else None)
     if friction is not None:
