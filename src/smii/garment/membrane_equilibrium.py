@@ -12,7 +12,7 @@ def solve_membrane_equilibrium(uv, faces, initial_xyz, law, applied_n, free_mask
                                *, tolerance_n=1e-8, max_steps=500,
                                initial_step_m_per_n=1., max_backtracks=40,
                                face_rest_uv=None, lower_bound_m=None, surface_cage=None,
-                               stored_energy_terms=(), dissipation_terms=()):
+                               stored_energy_terms=(), dissipation_terms=(), metric_damping_n_per_m=None):
     """Conservative backtracked descent on the declared finite membrane.
 
     The constraints are fixed Cartesian DOFs and the existing hard material
@@ -102,31 +102,49 @@ def solve_membrane_equilibrium(uv, faces, initial_xyz, law, applied_n, free_mask
     current = state(x)
     if current is None:
         raise ValueError("initial geometry outside declared material envelope")
+    if metric_damping_n_per_m is not None and (not np.isfinite(metric_damping_n_per_m) or metric_damping_n_per_m<=0):
+        raise ValueError('invalid metric damping')
+    metric_steps=0
     history = [current[0]]
     reason = "step_budget"
     for _ in range(max_steps):
         if current[1]["max_free_component_n"] <= tolerance_n:
             reason = "free_force_tolerance"
             break
-        direction = (current[1]["free_residual_n"] if surface_cage is None
+        force = (current[1]["free_residual_n"] if surface_cage is None
                      else current[1]["unconstrained_force_n"])
-        step = initial_step_m_per_n
-        accepted = False
-        for _ in range(max_backtracks):
+        directions=[]
+        if metric_damping_n_per_m is not None:
+            from .sparse_membrane import metric_direction
             try:
-                trial = np.maximum(x + step*direction,lower) if surface_cage is None else (
-                    surface_cage.project(x+step*direction,free,x,lower))
-                # Actual projected displacement is used in the Armijo test.
-                descent=float(np.sum(direction*(trial-x)))
-                nxt = state(trial)
-            except (ValueError, RuntimeError, np.linalg.LinAlgError):
-                nxt = None
-            if nxt is not None and descent>0 and nxt[0] <= current[0] - 1e-4*descent:
-                x, current = trial, nxt
-                history.append(current[0])
-                accepted = True
+                direction=metric_direction(np.asarray(uv)[faces] if rest is None else rest,
+                    faces,x,law,force,free,damping_n_per_m=metric_damping_n_per_m)
+                directions.append((direction,True))
+            except (ValueError,RuntimeError,np.linalg.LinAlgError):
+                pass
+        directions.append((initial_step_m_per_n*force,False))
+        accepted=False
+        for direction,used_metric in directions:
+            step=1.
+            for _ in range(max_backtracks):
+                try:
+                    trial = np.maximum(x + step*direction,lower) if surface_cage is None else (
+                        surface_cage.project(x+step*direction,free,x,lower))
+                    # Armijo uses the actual negative potential gradient,
+                    # not the preconditioned step (which has different units).
+                    descent=float(np.sum(force*(trial-x)))
+                    nxt = state(trial)
+                except (ValueError, RuntimeError, np.linalg.LinAlgError):
+                    nxt = None
+                if nxt is not None and descent>0 and nxt[0] <= current[0] - 1e-4*descent:
+                    x, current = trial, nxt
+                    history.append(current[0])
+                    metric_steps+=int(used_metric)
+                    accepted = True
+                    break
+                step *= .5
+            if accepted:
                 break
-            step *= .5
         if not accepted:
             reason = "no_admissible_descent"
             break
@@ -135,7 +153,7 @@ def solve_membrane_equilibrium(uv, faces, initial_xyz, law, applied_n, free_mask
         reason = "free_force_tolerance"
     return {"xyz_m": x, "converged": converged, "reason": reason,
             "balance": current[1], "response": current[2],
-            "potential_history_j": tuple(history), "promotion": 0}
+            "potential_history_j": tuple(history), "metric_steps":metric_steps, "promotion": 0}
 
 
 def solve_welded_membrane_equilibrium(domain, uv_by_chart, initial_xyz, law,
