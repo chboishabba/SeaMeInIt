@@ -264,3 +264,68 @@ refused, no largest-component selection or discarded sliver. The actual
 expanded contour participates in nesting and export; per-chart padding
 is retained in the manifest. This is a numerical construction allowance,
 not a claim of cutter accuracy or a substitute for process tolerances.
+
+
+## Stateful tangential contact
+
+Optional solver_policy["friction_history"] uses a rate-independent
+elastic/Coulomb return map on fixed declared body face IDs (one per
+source cloth node), with a co-rotating orthonormal frame derived from
+the actual obstacle triangle. Specify stiffness_n_per_m and mu as
+source-node arrays, reaction_tolerance_n, and steps as the exact
+ordered ((ordinal, pose_id), source normal-load array) roster. The
+normal_load_mode defaults to "prescribed"; every supplied load is
+checked against the actual aligned cage reaction. For
+normal_load_mode="coupled", those arrays are initial guesses (zero
+allowed). max_reaction_iterations (default 8) and reaction_relaxation
+(default 1) bound a same-increment normal reaction iteration. The
+actual split-node load is retained, not a source-average reaction.
+Unmatched body face/normal force and nonconverged equilibrium refuse.
+All iterations reopen the previous ACCEPTED plastic state, not a
+trial plastic state. Both normal reaction agreement and zero/nonzero
+load status must agree before committing a step. All original
+admitted movements, including zero-weight ones, remain in the roster.
+This is a numerical local cage fixed point, not a monolithic general
+Coulomb solve or proof of uniqueness/convergence; an initial
+frictionless trial may itself refuse.
+
+Use independent contact measurements to characterize tangential
+stiffness, coefficient, load and applicable contact domain. Do not
+infer these from normalized fabric preferences or calibrate against
+the same garment outcome used for validation. No actual measured
+friction coefficient is provided here. The source integrated
+stiffness and load use the reference-area partition at split nodes.
+At first engagement and re-engagement after zero load, the anchor
+is initialized at the declared current seed geometry. At unloading,
+elastic memory is released; no energy accounting of the unobserved
+release event or contact-onset work is claimed. Zero load means
+unloaded (possibly touching), not a proof of positive physical
+separation. Frame motion is co-rotating, not a full deforming
+surface convected metric. Fixed face identities and aligned cage
+normals required; sliding to other faces, self-contact friction,
+body tangential reaction/wrench transfer, true finite-thickness
+contact, frictional heating, rate dependence, impact and wear
+remain unpaid. Prescribed lagged-friction and new chronological
+friction cannot be combined. Unrelated ROM tasks must not be
+relabeled time history.
+
+Reduced potential: min over plastic increment z of
+.5*k*||q-p-z||^2 + mu*N*||z||. The elastic displacement is the
+radial projection of q-p onto the disk of radius mu*N/k. Its
+reduced Hessian in sticking is k*I, and in slip is
+(mu*N/r)*(I-u*u^T), r=||q-p|| and u=(q-p)/r. Both PSD; at yield
+choose the stick-side tangent, retain original Armijo and physical
+residual. Finite initializer consumes the same unary potential.
+Separate actual elastic energy and irreversible plastic dissipation;
+do not report elastic storage as dissipated heat. Export reopens
+the actual solved term, same-state cage reactions and plastic
+predecessor; retain all frame and state arrays and iteration counts.
+
+Prior art: T. A. Laursen and J. C. Simo, "A continuum-based finite
+element formulation for the implicit solution of multibody, large
+deformation-frictional contact problems" (1993),
+DOI 10.1002/nme.1620362005. Standard return mapping and Coulomb
+friction are not claimed as novel. JMD/SMII integrates the restricted
+incremental model into the existing material-history, cut, equilibrium,
+and fabrication owners; this is not an implementation of their full
+large-deformation continuum contact formulation.
