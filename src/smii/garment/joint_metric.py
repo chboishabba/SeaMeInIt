@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, asdict
 import numpy as np
 from shapely.geometry import Polygon, Point, LineString
+from shapely.strtree import STRtree
 
 from .chart_unwrap import solve_sparse_lscm
 from .cut_domain import CutChart, CutDomain
@@ -38,7 +39,7 @@ class MembraneLaw:
 
 
 def planar_embedding(chart: CutChart, uv):
-    """Strict finite triangle-intersection referee (small reference domains).
+    """Strict finite triangle-intersection referee with indexed broad phase.
 
     Adjacent triangles may share precisely their declared common subface.
     Positive area or disk topology alone cannot establish this.
@@ -54,10 +55,15 @@ def planar_embedding(chart: CutChart, uv):
     if not boundary.is_valid or boundary.area <= 0:
         return False
     polygons = [Polygon(t) for t in coords]
-    for i, p in enumerate(polygons):
-        if not p.is_valid or p.area <= 0:
-            return False
-        for j in range(i):
+    if any(not p.is_valid or p.area<=0 for p in polygons):
+        return False
+    tree=STRtree(polygons)
+    for i,p in enumerate(polygons):
+        # Disjoint bounding boxes cannot intersect. Shared material
+        # vertices/edges have identical coordinates, hence cannot be
+        # excluded by this broad phase. Keep the original exact GEOS
+        # predicates on every remaining pair, including touches.
+        for j in sorted(int(j) for j in tree.query(p) if j<i):
             q = polygons[j]
             inter = p.intersection(q)
             common = sorted(set(chart.faces[i]).intersection(chart.faces[j]))
