@@ -209,6 +209,85 @@ def verify_selected_dxf(path,geometry,tolerance_mm):
         _close([p[:2] for p in points],row["points_mm"],tolerance_mm)
 
 
+def selected_assembly_arrays(pattern,physical,*,tolerance_mm):
+    """Reopen actual per-history solved assembly against winning chart incidence.
+
+    Keep split nodes and zero-weight movements. This is serialization of
+    admitted numerical states, not a new mechanics solve or calibration.
+    """
+    histories=tuple(physical["histories"])
+    if not histories:
+        raise ValueError("missing selected physical history")
+    first=histories[0]["result"]["assembly"]
+    faces=np.asarray(first["faces"])
+    n=first["node_count"]
+    maps=tuple(np.asarray(m) for m in first["chart_to_assembly"])
+    rest=np.asarray(first["face_rest_uv"])
+    pairs=np.asarray(first["seam_node_pairs"])
+    if (type(n) is not int or n<1 or len(maps)!=len(pattern.charts)
+            or faces.ndim!=2 or faces.shape[1]!=3 or faces.dtype.kind not in "iu"
+            or not len(faces) or faces.min()<0 or faces.max()>=n
+            or rest.shape!=(len(faces),3,2)
+            or pairs.ndim!=2 or pairs.shape[1]!=2 or pairs.dtype.kind not in "iu"
+            or np.any(pairs<0) or np.any(pairs>=n)):
+        raise ValueError("invalid selected assembly incidence")
+    source=np.full(n,-1,dtype=int)
+    seen=set()
+    for c,m in zip(pattern.charts,maps):
+        if (m.shape!=(len(c.uv_mm),) or m.dtype.kind not in "iu" or np.any(m<0)
+                or np.any(m>=n) or len(set(m))!=len(m)):
+            raise ValueError("invalid selected chart assembly map")
+        for v,s in zip(m,c.source_vertex_ids):
+            if source[v] not in (-1,s):
+                raise ValueError("selected assembly source address conflict")
+            source[v]=s
+        for fid,local in zip(c.source_face_ids,c.local_faces):
+            if fid in seen or not 0<=fid<len(faces) or not np.array_equal(faces[fid],m[local]):
+                raise ValueError("selected assembly face incidence changed")
+            seen.add(fid)
+            _close(rest[fid]*1000.,c.uv_mm[local],tolerance_mm)
+    if seen!=set(range(len(faces))) or np.any(source<0):
+        raise ValueError("selected assembly coverage incomplete")
+    keys=[]
+    xyz=[]
+    temp=[]
+    weights=[]
+    for row in histories:
+        result=row["result"]
+        a=result["assembly"]
+        key=(row["ordinal"],row["pose_id"])
+        if (type(key[0]) is not int or key[0]<0 or not isinstance(key[1],str)
+                or key in keys or not result["converged"] or a["node_count"]!=n
+                or a["ideal_weld"]!=first["ideal_weld"] or not np.array_equal(a["faces"],faces)
+                or not np.array_equal(a["face_rest_uv"],rest)
+                or not np.array_equal(a["seam_node_pairs"],pairs)
+                or len(a["chart_to_assembly"])!=len(maps)
+                or any(not np.array_equal(m,k) for m,k in zip(maps,a["chart_to_assembly"]))
+                or not np.array_equal(result["assembly_to_source"],source)):
+            raise ValueError("selected history incidence or admission changed")
+        x=np.asarray(result["xyz_m"],dtype=float)
+        t=np.asarray(result["thermal"]["temperature_k"],dtype=float)
+        w=float(row["weight"])
+        if (x.shape!=(n,3) or t.shape!=(n,) or not np.isfinite(x).all()
+                or not np.isfinite(t).all() or np.any(t<=0) or not np.isfinite(w) or w<0
+                or len(result["chart_xyz_m"])!=len(maps) or len(result["chart_temperature_k"])!=len(maps)):
+            raise ValueError("invalid selected solved history")
+        for m,cx,ct in zip(maps,result["chart_xyz_m"],result["chart_temperature_k"]):
+            if not np.array_equal(cx,x[m]) or not np.array_equal(ct,t[m]):
+                raise ValueError("selected history chart readback changed")
+        keys.append(key)
+        xyz.append(x)
+        temp.append(t)
+        weights.append(w)
+    if not any(w>0 for w in weights):
+        raise ValueError("selected history measure missing")
+    return {"faces":faces,"face_rest_uv_m":rest,"assembly_to_source":source,
+            "seam_node_pairs":pairs,"ideal_weld":np.array(first["ideal_weld"]),
+            "ordinal":np.array([k[0] for k in keys]),"pose_id":np.array([k[1] for k in keys]),
+            "weight":np.array(weights),"xyz_m":np.stack(xyz),"temperature_k":np.stack(temp),
+            **{f"chart_{i}_to_assembly":m for i,m in enumerate(maps)}}
+
+
 def write_selected_layout(pattern,report,output_dir,*,tolerance_mm=1e-7):
     """Write and read back SVG/DXF + material identity manifest atomically.
 
@@ -217,6 +296,8 @@ def write_selected_layout(pattern,report,output_dir,*,tolerance_mm=1e-7):
     """
     layout=report["evaluation"]["process_evaluation"]["strict_cut_realization"]
     geometry=selected_primitives(pattern,layout,tolerance_mm=tolerance_mm)
+    physical=report["evaluation"].get("assembled_physics")
+    assembly=None if physical is None else selected_assembly_arrays(pattern,physical,tolerance_mm=tolerance_mm)
     target=Path(output_dir)
     target.parent.mkdir(parents=True,exist_ok=True)
     if target.exists():
@@ -230,15 +311,31 @@ def write_selected_layout(pattern,report,output_dir,*,tolerance_mm=1e-7):
         _write_dxf(dxf,geometry)
         verify_selected_svg(svg.read_text(encoding="utf-8"),geometry,tolerance_mm)
         verify_selected_dxf(dxf,geometry,tolerance_mm)
+        files=[svg,dxf]
+        if assembly is not None:
+            asset=stage/"assembly.npz"
+            np.savez_compressed(asset,**assembly)
+            with np.load(asset,allow_pickle=False) as data:
+                if set(data.files)!=set(assembly) or any(not np.array_equal(data[k],v) for k,v in assembly.items()):
+                    raise ValueError("serialized assembly readback changed")
+            files.append(asset)
+        grain=layout.get("grain_policy")
+        grain_record=None if grain is None else {**grain,"chart_angles_rad":{k:v.tolist() for k,v in grain["chart_angles_rad"].items()}}
+        notches=[(name,*({**side,"source_edge":list(map(int,side["source_edge"])),
+                     "sew_point_mm":side["sew_point_mm"].tolist(),"cut_point_mm":side["cut_point_mm"].tolist()}
+                     for side in (a,b))) for name,a,b in layout["notch_pairs"]]
         manifest={"schema":"smii.selected_layout.v1","promotion":0,
             "source_mesh_sha256":pattern.source_mesh_sha256,"units":"mm",
             "coordinate_system":"Cartesian sheet; SVG y=height-y",
             "sheet_mm":[geometry["width_mm"],geometry["height_mm"]],
-            "grain_scope":geometry["grain_scope"],"verification_tolerance_mm":tolerance_mm,
+            "grain_scope":geometry["grain_scope"],"grain_policy":grain_record,
+            "notch_pairs":notches,"verification_tolerance_mm":tolerance_mm,
+            "assembly_history_count":0 if assembly is None else len(assembly["ordinal"]),
             "charts":geometry["charts"],"seams":[s.to_dict() for s in pattern.seams],
             "primitives":[{**r,"points_mm":r["points_mm"].tolist()} for r in geometry["primitives"]],
-            "sha256":{p.name:sha256(p.read_bytes()).hexdigest() for p in (svg,dxf)}}
+            "sha256":{p.name:sha256(p.read_bytes()).hexdigest() for p in files}}
         (stage/"manifest.json").write_text(json.dumps(manifest,allow_nan=False,indent=2),encoding="utf-8")
         os.rename(stage,target)
     return {"svg":target/"pattern.svg","dxf":target/"pattern.dxf",
-            "manifest":target/"manifest.json","promotion":0}
+            "manifest":target/"manifest.json",
+            **({"assembly":target/"assembly.npz"} if assembly is not None else {}),"promotion":0}
