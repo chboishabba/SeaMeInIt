@@ -181,3 +181,90 @@ __all__ = [
     "Edge",
     "SeamTopologyExtractor",
 ]
+
+
+def ordered_cut_seams(domain,chart_ids,*,allowance_mm,seam_type):
+    """Trace paired directed local boundary edges, stopping at junctions.
+
+    Continuation must agree on BOTH local sides, not merely source vertex
+    labels. A same-chart slit is allowed. A closed trace with swapped
+    side identity is refused rather than silently twisted.
+    """
+    if len(chart_ids)!=len(domain.charts) or len(set(chart_ids))!=len(chart_ids):
+        raise ValueError("invalid chart identities")
+    if not np.isfinite(allowance_mm) or allowance_mm<0:
+        raise ValueError("invalid seam allowance")
+    graph={}
+    records={}
+    def ends(l,r):
+        return ((l[0],l[1]),(r[0],r[2])),((l[0],l[2]),(r[0],r[1]))
+    def key(p):
+        return tuple(sorted(p))
+    for e,pair in sorted(domain.seam_pairs.items()):
+        if len(pair)!=2:
+            raise ValueError("unpaired seam edge")
+        l,r=pair
+        for cid,a,b,fid in pair:
+            c=domain.charts[cid]
+            if (fid not in c.source_face_ids
+                    or not any((a,b) in zip(loop,loop[1:]+loop[:1]) for loop in c.boundary_cycles)):
+                raise ValueError("seam side is not an oriented cut boundary")
+        x=tuple(int(domain.charts[l[0]].source_vertex_ids[i]) for i in l[1:3])
+        y=tuple(int(domain.charts[r[0]].source_vertex_ids[i]) for i in r[1:3])
+        if x!=y[::-1] or set(x)!=set(e):
+            raise ValueError("paired seam source orientation mismatch")
+        start,end=ends(l,r)
+        if key(start)==key(end):
+            raise ValueError("collapsed paired seam edge")
+        records[e]=(l,r)
+        for endpoint in (start,end):
+            graph.setdefault(key(endpoint),[]).append(e)
+    remaining=set(records)
+    seams=[]
+    def make_side(rows,rev):
+        cid=rows[0][0]
+        if any(a[0]!=cid for a in rows) or any(a[2]!=b[1] for a,b in zip(rows,rows[1:])):
+            raise ValueError("noncontiguous seam side")
+        local=tuple(v for row in rows for v in row[1:3])
+        source=tuple(int(domain.charts[cid].source_vertex_ids[v]) for v in local)
+        path=tuple(int(domain.charts[cid].source_vertex_ids[v]) for v in
+                   [rows[0][1]]+[row[2] for row in rows])
+        return SeamSide(chart_ids[cid],source,path,rev,local)
+    while remaining:
+        # Prefer a real endpoint/junction, otherwise start a closed loop.
+        endpoint_candidates=sorted((p,e) for p,es in graph.items() if len(es)!=2
+                                   for e in es if e in remaining)
+        if endpoint_candidates:
+            start_key,e=endpoint_candidates[0]
+        else:
+            e=min(remaining)
+            start_key=key(ends(*records[e])[0])
+        l,r=records[e]
+        if key(ends(l,r)[0])!=start_key:
+            l,r=r,l
+        start,current=ends(l,r)
+        left=[l]
+        right=[r]
+        remaining.remove(e)
+        while len(graph[key(current)])==2:
+            candidates=[v for v in graph[key(current)] if v in remaining]
+            if not candidates:
+                if key(current)==key(start) and current!=start:
+                    raise ValueError("closed seam swaps local sides")
+                break
+            e=candidates[0]
+            a,b=records[e]
+            if ends(a,b)[0]!=current:
+                a,b=b,a
+            if ends(a,b)[0]!=current:
+                # Local orientation cannot be continued; keep two explicit
+                # chains rather than silently reverse a half-edge.
+                break
+            _,current=ends(a,b)
+            left.append(a)
+            right.append(b)
+            remaining.remove(e)
+        i=len(seams)
+        seams.append(SeamConnection(f"chain_{i}",make_side(left,False),
+            make_side(right[::-1],True),float(allowance_mm),seam_type))
+    return tuple(seams)
