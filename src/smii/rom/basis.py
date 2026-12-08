@@ -194,6 +194,34 @@ class KernelProjector:
             return self.basis.matrix.T @ (self.basis.mass_diagonal * arr)
         return self.basis.matrix.T @ arr
 
+
+    def fit_field(self, field: ArrayLike, *, rcond=None) -> dict:
+        """Weighted least squares for an arbitrary, possibly rank-deficient basis.
+
+        Unlike encode (the adjoint), solve the actual Gram problem via SVD
+        of the weighted design matrix, avoiding squared conditioning.
+        Return the minimum norm coefficients and the actual signed residual.
+        """
+        y=np.asarray(field,dtype=float)
+        B=np.asarray(self.basis.matrix,dtype=float)
+        if y.shape!=(self.vertex_count,) or not np.isfinite(y).all():
+            raise ValueError("invalid source field")
+        m=self.basis.mass_diagonal
+        if m is None:
+            w=np.ones(self.vertex_count)
+        else:
+            w=np.sqrt(m)
+        if not np.any(w>0):
+            raise ValueError("basis has no positive measure")
+        coeff,_,rank,sv=np.linalg.lstsq(w[:,None]*B,w*y,rcond=rcond)
+        reconstructed=B@coeff
+        residual=y-reconstructed
+        if not all(np.isfinite(a).all() for a in (coeff,residual,sv)):
+            raise ValueError("nonfinite fitted field")
+        return {"coefficients":coeff,"residual":residual,"rank":int(rank),
+                "singular_values":sv,
+                "weighted_residual_l2":float(np.linalg.norm(w*residual))}
+
     def encode_batch(self, fields: ArrayLike) -> np.ndarray:
         """Encode a batch of body fields shaped (N_vertices, batch)."""
         arr = np.asarray(fields, dtype=float)
