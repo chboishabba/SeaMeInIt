@@ -13,7 +13,7 @@ from .history_physics import carrier_digest, bind_rom_histories
 
 def produce_cloth_histories(body_vertices,body_faces,cloth_vertices,cloth_faces,
         correspondence,aggregation,projector,body_histories,required_fields,
-        boundary_conditions,*,reference_tolerance_m):
+        boundary_conditions,*,reference_tolerance_m,common_refinement=None):
     fields=tuple(required_fields)
     if (not fields or len(set(fields))!=len(fields) or not callable(boundary_conditions)
             or not np.isfinite(reference_tolerance_m) or reference_tolerance_m<0):
@@ -33,8 +33,19 @@ def produce_cloth_histories(body_vertices,body_faces,cloth_vertices,cloth_faces,
         raise ValueError("cloth reference does not reopen from declared anchors")
     body_digest=carrier_digest(body_vertices,body_faces)
     cloth_digest=carrier_digest(cloth_vertices,cloth_faces)
-    cloth_basis=KernelBasis.from_arrays(correspondence.scalar(projector.basis.matrix),
-                     vertices=cloth_vertices,normalization="body_basis_P1_pullback")
+    transfer=correspondence.scalar
+    if common_refinement is not None:
+        if (not np.array_equal(common_refinement.source_faces,body_faces)
+                or not np.array_equal(common_refinement.target_faces,cloth_faces)
+                or len(common_refinement.source_uv)!=len(body_vertices)
+                or len(common_refinement.target_uv)!=len(cloth_vertices)
+                or not np.allclose(correspondence.scalar(common_refinement.source_uv),
+                                   common_refinement.target_uv,rtol=0,atol=1e-10)):
+            raise ValueError("common refinement does not match declared body/cloth addresses")
+        transfer=common_refinement.project
+    cloth_basis=KernelBasis.from_arrays(transfer(projector.basis.matrix),
+                     vertices=cloth_vertices,normalization=("common_chart_Galerkin" if common_refinement is not None
+                                                           else "body_basis_P1_pullback"))
     cp=KernelProjector(cloth_basis)
     terms={field:tuple(aggregation.movement_terms[field]) for field in fields}
     first=terms[fields[0]]
@@ -62,7 +73,10 @@ def produce_cloth_histories(body_vertices,body_faces,cloth_vertices,cloth_faces,
             raise ValueError("body history references different carrier")
         pose=np.array(raw["xyz_m"],dtype=float,copy=True)
         xyz=correspondence.geometry(pose)
-        demand={field:correspondence.scalar(raw["demand"][field]) for field in fields}
+        demand={field:transfer(raw["demand"][field]) for field in fields}
+        transfer_error=({field:common_refinement.nodal_error_envelope(
+                    raw["demand"][field],demand[field]) for field in fields}
+                    if common_refinement is not None else {})
         # Policy returns physical cloth-node arrays, not inferred body-node
         # forces. It may use measurements, prescribed loads or a calibrated
         # model, and must declare what it is doing.
@@ -71,11 +85,11 @@ def produce_cloth_histories(body_vertices,body_faces,cloth_vertices,cloth_faces,
         origin=bc.pop("provenance",None)
         if not isinstance(origin,str) or not origin.strip():
             raise ValueError("physical boundary conditions require provenance")
-        if set(bc)&{"xyz_m","demand","source_carrier_sha256"}:
+        if set(bc)&{"xyz_m","demand","source_carrier_sha256","demand_transfer_error"}:
             raise ValueError("boundary policy cannot replace geometry or demand")
         provenance[key]=origin
         histories[key]={**bc,"source_carrier_sha256":cloth_digest,
-                        "xyz_m":xyz,"demand":demand}
+                        "xyz_m":xyz,"demand":demand,"demand_transfer_error":transfer_error}
     bound=bind_rom_histories(ca,cp,histories,fields,len(cloth_vertices),
                               source_carrier_sha256=cloth_digest)
     return {"aggregation":ca,"projector":cp,"source_histories":histories,
@@ -83,5 +97,7 @@ def produce_cloth_histories(body_vertices,body_faces,cloth_vertices,cloth_faces,
             "cloth_carrier_sha256":cloth_digest,
             "body_basis_sha256":aggregation.basis_matrix_sha256,
             "correspondence":correspondence,"boundary_provenance":provenance,
-            "demand_scope":"nodal pullback; no continuous cross-face envelope",
+            "demand_scope":("common-chart P1 overlay enclosure" if common_refinement is not None
+                            else "nodal pullback; no continuous cross-face envelope"),
+            "common_refinement":common_refinement,
             "promotion":0}
