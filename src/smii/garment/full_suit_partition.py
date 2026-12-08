@@ -335,7 +335,7 @@ class FullSuitPartitioner:
             source_histories, required_fields, cuts, forbidden_edges, designs, *,
             history_gate, seam_weight_j_per_m, max_relative_seam_mismatch,
             process_evaluate, conductance_for_design, solver_policy=None, cut_generation=None, manufacturing_policy=None,
-            trajectory_segments=(),sweep_policy=None):
+            trajectory_segments=(),sweep_policy=None,split_load_policy=None):
         """Use admitted original ROM identities and coupled physics before selection.
 
         The source history producer supplies explicitly source-addressed cloth
@@ -395,7 +395,7 @@ class FullSuitPartitioner:
                 return {**physical_process,"objective_cost_j":base+rate*layout["fabric_area_m2"],
                     "strict_cut_realization":layout}
         evaluate=history_evaluator(bound,history_gate,conductance_for_design,solver_policy,
-            trajectory_segments=trajectory_segments,sweep_policy=sweep_policy)
+            trajectory_segments=trajectory_segments,sweep_policy=sweep_policy,split_load_policy=split_load_policy)
         pattern,report=self.partition_from_design_candidates(
             vertices,faces,[row.xyz_m for row in bound],
             [row.weight for row in bound],cuts,forbidden_edges,designs,
