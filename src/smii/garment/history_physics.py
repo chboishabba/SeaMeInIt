@@ -223,8 +223,9 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
                       trajectory_segments=(),sweep_policy=None,split_load_policy=None):
     """Evaluate every admitted history before weighting the actual solved energy."""
     policy=dict(solver_policy or {})
-    compliant=policy.get("stitch_stiffness_n_per_m") is not None
-    if compliant!=(policy.get("seam_conductance_w_per_k") is not None):
+    seam_line=policy.get("seam_line_law")
+    compliant=seam_line is not None or policy.get("stitch_stiffness_n_per_m") is not None
+    if seam_line is None and compliant!=(policy.get("seam_conductance_w_per_k") is not None):
         raise ValueError("explicit mechanical and thermal seam laws required together")
     if (compliant and split_load_policy!="reference_area") or (not compliant and split_load_policy is not None):
         raise ValueError("compliant seams require explicit reference_area lumped load policy")
@@ -293,6 +294,8 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
                 return None
             if not result["converged"]:
                 return None
+            if seam_line is not None and not seam_line.admits(result["xyz_m"],result["thermal"]["temperature_k"],assembly["seam_node_pairs"]):
+                return None
             # Reopen consumer geometry in original source order, but retain
             # actual chart and assembly realization for manufacturing.
             result["source_xyz_m"]=transfer.readback(result["xyz_m"])
@@ -332,6 +335,7 @@ def history_evaluator(bound, history_gate, conductance_for_design, solver_policy
                 swept.append((a,b,report))
         return {"objective_j":float(np.asarray(weights)@energy),
                 "swept_trajectory":tuple(swept),
+                "seam_calibration":None if seam_line is None else deepcopy(seam_line.evidence),
                 "history_energy_j":tuple(energy),"history_dissipation_j":tuple(dissipated),"histories":tuple(reports),"promotion":0}
     return evaluate
 
