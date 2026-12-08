@@ -8,7 +8,7 @@ import numpy as np
 from scipy.optimize import linprog
 
 
-def incident_pair_clearance(a0,a1,b0,b1,ids_a,ids_b,*,max_depth=12,tolerance_m=1e-10,max_intervals=4096):
+def incident_pair_clearance(a0,a1,b0,b1,ids_a,ids_b,*,max_depth=12,tolerance_m=1e-10,max_intervals=4096,return_static_normal=False):
     """Only the declared common vertices/edge may touch the separating plane.
 
     For split sewn nodes the plane passes through midpoint addresses. Every
@@ -25,7 +25,9 @@ def incident_pair_clearance(a0,a1,b0,b1,ids_a,ids_b,*,max_depth=12,tolerance_m=1
             or len(common) not in (1,2) or type(max_depth) is not int or not 0<=max_depth<=20
             or not np.isfinite(tolerance_m) or tolerance_m<=0
             or type(max_intervals) is not int or max_intervals<1):
-        return False
+        return None if return_static_normal else False
+    if return_static_normal and (not np.array_equal(a0,a1) or not np.array_equal(b0,b1)):
+        raise ValueError("incident normal is a static witness")
     indices=[(ia.index(k),ib.index(k)) for k in common]
     free=np.array([k not in common for k in ia+ib])
     def geometry(a,b):
@@ -102,6 +104,16 @@ def incident_pair_clearance(a0,a1,b0,b1,ids_a,ids_b,*,max_depth=12,tolerance_m=1
         # corners need actual nonnegative coefficients (no negative slack).
         return bool(np.all(coeff[:,free]>tolerance_m*scale)
                     and np.all(coeff[:,~free & ~coincident]>=0.))
+    if return_static_normal:
+        n=witness(a0,b0)
+        if n is None or not interval(a0,a1,b0,b1,n):
+            return None
+        if len(common)==2:
+            h,_=geometry(a0,b0)
+            e=h[1]-h[0]
+            n=np.cross(e,np.cross(n,e))
+            n=n/np.linalg.norm(n)
+        return n
     remaining=max_intervals
     def recurse(a,c,b,d,depth):
         nonlocal remaining
