@@ -160,7 +160,7 @@ class MovingSurfaceContact:
                  trust_radius_m,numerical_slack_m=1e-10,self_contact=True,
                  seam_node_pairs=None,require_outside_closed=True,max_pairs=100000,
                  max_visited_pairs=1000000,max_matrix_nnz=3000000,max_sweeps=200,
-                 sweep_max_depth=12):
+                 sweep_max_depth=12,incident_guard=False):
         self.faces=np.array(cloth_faces,copy=True)
         self.body=np.array(body_xyz,dtype=float,copy=True)
         self.body_faces=np.array(body_faces,copy=True)
@@ -178,6 +178,7 @@ class MovingSurfaceContact:
         self.trust_radius_m=float(trust_radius_m)
         self.numerical_slack_m=float(numerical_slack_m)
         self.self_contact=bool(self_contact)
+        self.incident_guard=bool(incident_guard)
         self.seam_node_pairs=None if seam_node_pairs is None else np.array(seam_node_pairs,copy=True)
         self.node_count=len(cloth_xyz)
         self.adjacency=seam_quotient(self.node_count,self.faces,self.seam_node_pairs)
@@ -242,13 +243,21 @@ class MovingSurfaceContact:
                     visited+=1
                     if visited>self.max_visited_pairs:
                         raise ValueError("contact broad phase budget exceeded")
-                    if kind=="self" and (j>=i or set(self.adjacency[i])&set(self.adjacency[j])):
+                    if kind=="self" and j>=i:
+                        continue
+                    incident=kind=="self" and bool(set(self.adjacency[i])&set(self.adjacency[j]))
+                    if incident and not self.incident_guard:
                         continue
                     if np.linalg.norm(center-d[j])-r[i]-s[j]>delta+self.clearance_m+margin:
                         continue
                     near+=1
                     if near>self.max_pairs:
                         raise ValueError("contact near pair budget exceeded")
+                    if incident:
+                        from .incident_contact import incident_pair_clearance
+                        if not incident_pair_clearance(a[i],a[i],tri[j],tri[j],self.adjacency[i],self.adjacency[j],max_depth=0,tolerance_m=self.numerical_slack_m):
+                            raise ValueError("incident surface separation refused")
+                        continue
                     gap,n=separating_axis(a[i],tri[j])
                     if n is None or gap<self.clearance_m-self.numerical_slack_m:
                         raise ValueError("no witnessed moving whole-face clearance")
@@ -292,7 +301,7 @@ class MovingSurfaceContact:
             clearance_m=self.clearance_m-self.numerical_slack_m,
             max_pairs=self.max_pairs,max_depth=self.sweep_max_depth,
             max_visited_pairs=self.max_visited_pairs,
-            self_contact=self.self_contact,seam_node_pairs=self.seam_node_pairs)
+            self_contact=self.self_contact,seam_node_pairs=self.seam_node_pairs,incident_guard=self.incident_guard)
         if not report["clear"]:
             raise ValueError("moving contact swept transition refused")
         return report
