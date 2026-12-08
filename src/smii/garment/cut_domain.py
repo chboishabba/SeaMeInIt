@@ -251,7 +251,7 @@ def select_cut_domain_result(vertices, faces, candidates, forbidden_edges, evalu
 
 
 def geometry_cut_family(vertices,faces,edge_cost,forbidden_edges=(),*,max_candidates=64,
-                        coarse_fractions=(0.,.125,.25,.5,1.)):
+                        coarse_fractions=(0.,.125,.25,.5,1.),max_trials=256):
     """Whole-carrier dual forest seeds, followed by bounded seam removal.
 
     Retain expensive-to-cut edges first; forbidden internal edges are
@@ -262,6 +262,7 @@ def geometry_cut_family(vertices,faces,edge_cost,forbidden_edges=(),*,max_candid
     xyz=np.asarray(vertices,dtype=float)
     tri=np.asarray(faces)
     if (type(max_candidates) is not int or max_candidates<1 or not coarse_fractions
+            or type(max_trials) is not int or max_trials<1
             or any(not np.isfinite(q) or not 0<=q<=1 for q in coarse_fractions)):
         raise ValueError("invalid geometry cut budget")
     # Validate original carrier rather than rely on the graph alone.
@@ -283,11 +284,16 @@ def geometry_cut_family(vertices,faces,edge_cost,forbidden_edges=(),*,max_candid
     ranking=sorted(allowed,key=lambda e:(-costs[e],e))
     seen=set()
     out=[]
+    trials=0
     def consider(cut):
+        nonlocal trials
         key=tuple(sorted(cut))
-        if key in seen or len(out)>=max_candidates:
+        if key in out:
+            return True
+        if key in seen or len(out)>=max_candidates or trials>=max_trials:
             return False
         seen.add(key)
+        trials+=1
         try:
             d=materialize_cut_domain(xyz,tri,key)
         except ValueError:
@@ -318,7 +324,7 @@ def geometry_cut_family(vertices,faces,edge_cost,forbidden_edges=(),*,max_candid
             continue
         # Actual disk validation on every reverse move, not a graph proxy.
         for e in ranking:
-            if len(out)>=max_candidates:
+            if len(out)>=max_candidates or trials>=max_trials:
                 break
             if e in cut and consider(cut-{e}):
                 cut=cut-{e}
