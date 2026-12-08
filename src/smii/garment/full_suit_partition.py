@@ -439,6 +439,33 @@ class FullSuitPartitioner:
             "common_refinement":source["common_refinement"]}
 
 
+    def partition_from_native_history(self,archive,projector,cloth_vertices,cloth_faces,
+            correspondence,required_fields,demand_provider,observations_provider,gate,
+            boundary_conditions,cuts,forbidden_edges,designs,*,reference_tolerance_m,
+            common_refinement=None,sequence_policy=None,**policy):
+        """Original native archive -> PDA -> independent cloth -> actual pattern.
+
+        Demand/observations, anatomical correspondence and physical boundary
+        conditions are explicit independent producers. No proxy-to-pressure
+        inference or body/carrier normalization. Finite acceptance only.
+        """
+        from ..rom.native_history import aggregate_native_history
+        required_fields=tuple(required_fields)
+        source=aggregate_native_history(archive,projector,required_fields=required_fields,
+            demand_provider=demand_provider,observations_provider=observations_provider,
+            gate=gate,sequence_policy=sequence_policy)
+        pattern,report=self.partition_from_body_histories(source["reference_vertices"],
+            source["reference_faces"],cloth_vertices,cloth_faces,correspondence,
+            source["aggregation"],projector,source["body_histories"],required_fields,
+            boundary_conditions,cuts,forbidden_edges,designs,
+            reference_tolerance_m=reference_tolerance_m,common_refinement=common_refinement,
+            **policy)
+        return pattern,{**report,"native_metadata":source["native_metadata"],
+            "pda_sequence_scope":source["pda_sequence_scope"],
+            "original_rejected_movements":source["aggregation"].rejected_movements,
+            "original_total_samples":source["aggregation"].total_samples}
+
+
 def save_full_suit_pattern(
     pattern: FullSuitPattern,
     npz_path: Path | str,
