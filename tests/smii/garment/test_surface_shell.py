@@ -81,3 +81,21 @@ def test_stitch_and_lagged_friction_are_distinct_work_terms():
         d=np.zeros_like(y)
         d[index]=1e-6
         assert f[index]==pytest.approx(-(fr.response(y+d)[0]-fr.response(y-d)[0])/2e-6,abs=1e-9)
+
+
+def test_whole_swept_mesh_broad_phase_and_budget():
+    from smii.garment.surface_contact import swept_mesh_clearance
+    body=np.array([[0.,0.,0.],[2.,0.,0.],[0.,2.,0.]])
+    cloth=np.array([[.2,.2,.2],[.8,.2,.2],[.2,.8,.2]])
+    f=np.array([[0,1,2]])
+    distant=np.concatenate([body+[10.*i,0.,0.] for i in range(1,100)])
+    v=np.vstack((body,distant))
+    faces=np.arange(len(v)).reshape(-1,3)
+    clear=swept_mesh_clearance(cloth,cloth+[.1,0.,0.],f,v,v,faces,clearance_m=.1)
+    assert clear["clear"] and clear["checked_pairs"]==1
+    collision=swept_mesh_clearance(cloth,cloth-[0.,0.,.4],f,v,v,faces,clearance_m=.1)
+    assert not collision["clear"] and collision["refusal"][1:]==("body",0,0)
+    duplicate=np.vstack((body,body+[0.,0.,-.05]))
+    refused=swept_mesh_clearance(cloth,cloth,f,duplicate,duplicate,
+        np.arange(6).reshape(-1,3),clearance_m=.1,max_pairs=1)
+    assert not refused["clear"] and refused["refusal"][0]=="budget"
