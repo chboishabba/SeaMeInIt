@@ -502,8 +502,18 @@ def save_full_suit_pattern(
     np.savez_compressed(target, **arrays)
 
 
+def export_selected_pattern(pattern: FullSuitPattern, report, output_dir: Path | str, *,
+                            tolerance_mm=1e-7):
+    """Use the actual selected strict fabrication layout; never reflatten."""
+    from ..manufacturing.selected_export import write_selected_layout
+    if pattern is None:
+        raise ValueError("cannot export a refused design")
+    return write_selected_layout(pattern,report,output_dir,tolerance_mm=tolerance_mm)
+
+
 __all__ = [
     "FullSuitPartitionConfig",
     "FullSuitPartitioner",
     "save_full_suit_pattern",
+    "export_selected_pattern",
 ]
