@@ -17,6 +17,13 @@ def test_incident_edge_vertex_and_split_motion():
     folded=b.copy(); folded[2]=[0,1,0]
     assert incident_pair_clearance(a,a,b,c,[0,1,2],[0,1,3])
     assert not incident_pair_clearance(a,a,b,folded,[0,1,2],[0,1,3])
+    # Both endpoint poses separate, but the moving face crosses the
+    # stationary face at the midpoint. Endpoint sampling alone fails.
+    up=folded.copy(); up[2,2]=1.
+    down=folded.copy(); down[2,2]=-1.
+    assert incident_pair_clearance(a,a,up,up,[0,1,2],[0,1,3])
+    assert incident_pair_clearance(a,a,down,down,[0,1,2],[0,1,3])
+    assert not incident_pair_clearance(a,a,up,down,[0,1,2],[0,1,3])
     # A continuously turning shared edge, retaining a common vertex pair.
     R=np.array([[0.,-1.,0.],[1.,0.,0.],[0.,0.,1.]])
     assert incident_pair_clearance(a,a@R.T,b,b@R.T,[0,1,2],[0,1,3])
@@ -41,6 +48,9 @@ def test_guard_in_actual_sweep_and_trust_snapshot():
     m=MovingSurfaceContact(v,f,body,bf,clearance_m=.05,trust_radius_m=.1,
                            require_outside_closed=False,incident_guard=True)
     assert m.feasible(v) and not m.feasible(folded)
+    with pytest.raises(ValueError,match="requires self contact"):
+        swept_mesh_clearance(v,v,f,body,body,bf,clearance_m=.05,
+                             incident_guard=True,self_contact=False)
     with pytest.raises(ValueError,match="swept"):
         m.validate_transition(v,folded)
     # Explicit cut-side sewn incidence is checked rather than exempted.
@@ -108,12 +118,17 @@ def test_previously_refused_fan_public_export_and_initializer(tmp_path):
                              steps_s=[((0,"same"),.5),((3,"same"),.5)]),
         refinement_policy=dict(displacements_m=[[.0001,0,0]],temperature_offsets_k=[.001],
                                thermal_scale_j_per_wk=.01,max_trials=10000))
+    c["solver_policy"]["surface_policy"]["incident_guard"]=True
+    c["solver_policy"].update(membrane_steps=40,max_coupling_steps=3)
     pattern,report=FullSuitPartitioner().partition_from_native_history(**c)
     assert pattern is not None and report["selected_cut"]==((0,3),(1,3))
     for row in report["evaluation"]["assembled_physics"]["histories"]:
         result=row["result"]
         assert result["converged"] and result["finite_refinement"]["status"]=="exact_finite_optimum"
+        cage=result["surface_cage"].snapshot(result["xyz_m"])
+        assert any(row[0]=="incident" for row in cage.row_incidence)
+        assert result["mechanical"]["balance"]["max_free_component_n"]<=1e-7
     out=export_selected_pattern(pattern,report,tmp_path/"fan")
     manifest=json.loads(out["manifest"].read_text())
     assert all(c["coverage_padding_mm"] in (0.,1e-8) for c in manifest["charts"])
-    assert manifest["seam_quadrature"]=="consistent"
+    assert manifest["seam_quadrature"]=="consistent" and manifest["incident_guard"]
