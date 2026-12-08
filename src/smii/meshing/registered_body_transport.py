@@ -106,3 +106,113 @@ class RegisteredBodyTransport:
                 "max_reference_offset_m":self.max_offset_m,
                 "target_stretch_bounds":[self.min_stretch,self.max_stretch],
                 "promotion":0}
+
+
+@dataclass(frozen=True)
+class RegisteredBodyAtlas:
+    """Glue independently registered charts by actual shared vertex IDs.
+
+    All source and target faces must occur exactly once in the supplied
+    patch roster. A shared vertex must have compatible reopened values;
+    retain a canonical occurrence, never average away a disagreement.
+    """
+    native_vertices: np.ndarray
+    native_faces: np.ndarray
+    target_vertices: np.ndarray
+    target_faces: np.ndarray
+    patches: tuple
+    geometry_tolerance_m: float
+    proxy_tolerance: float
+    min_stretch: float
+    max_stretch: float
+
+    @classmethod
+    def bind(cls,native_vertices,native_faces,target_vertices,target_faces,patches,
+             *,geometry_tolerance_m,proxy_tolerance,min_stretch,max_stretch):
+        v=np.array(native_vertices,dtype=float,copy=True)
+        f=np.array(native_faces,copy=True)
+        x=np.array(target_vertices,dtype=float,copy=True)
+        g=np.array(target_faces,copy=True)
+        if (not frame(triangles(v,f))[-1].all() or not frame(triangles(x,g))[-1].all()
+                or not np.isfinite([geometry_tolerance_m,proxy_tolerance,min_stretch,max_stretch]).all()
+                or min(geometry_tolerance_m,proxy_tolerance)<0
+                or not 0<min_stretch<=1<=max_stretch):
+            raise ValueError("invalid registered atlas policy")
+        seen_s=set(); seen_t=set(); names=set(); bound=[]
+        for source_ids,target_ids,patch in patches:
+            if not isinstance(patch,RegisteredBodyTransport):
+                raise ValueError("atlas requires actual registered chart objects")
+            def reopen(ids,faces,vertices,local_faces,local_vertices,seen):
+                ids=np.asarray(ids)
+                if (ids.ndim!=1 or ids.dtype.kind not in "iu" or not len(ids)
+                        or ids.min()<0 or ids.max()>=len(faces)
+                        or len(set(ids))!=len(ids) or seen.intersection(ids)):
+                    raise ValueError("atlas face ownership changed or duplicated")
+                nodes=np.unique(faces[ids])
+                if (not np.array_equal(vertices[nodes],local_vertices)
+                        or not np.array_equal(np.searchsorted(nodes,faces[ids]),local_faces)):
+                    raise ValueError("atlas ordered patch incidence mismatch")
+                seen.update(map(int,ids))
+                nodes.setflags(write=False)
+                return nodes
+            a=reopen(source_ids,f,v,patch.native_faces,patch.native_vertices,seen_s)
+            b=reopen(target_ids,g,x,patch.target_faces,patch.target_vertices,seen_t)
+            name=patch.overlay.chart_id
+            if name in names:
+                raise ValueError("duplicate registered chart identity")
+            names.add(name)
+            bound.append((a,b,patch))
+        if (seen_s!=set(range(len(f))) or seen_t!=set(range(len(g)))
+                or set(f.ravel())!=set(range(len(v))) or set(g.ravel())!=set(range(len(x)))):
+            raise ValueError("registered atlas does not cover both carriers")
+        for z in (v,f,x,g):
+            z.setflags(write=False)
+        result=cls(v,f,x,g,tuple(bound),float(geometry_tolerance_m),float(proxy_tolerance),
+                   float(min_stretch),float(max_stretch))
+        if not np.allclose(result.pose(v),x,rtol=0,atol=geometry_tolerance_m):
+            raise ValueError("registered atlas reference readback refused")
+        return result
+
+    def validate_native(self,vertices,faces):
+        if not np.array_equal(vertices,self.native_vertices) or not np.array_equal(faces,self.native_faces):
+            raise ValueError("registered atlas source changed")
+
+    def _glue(self,values,*,geometry):
+        a=np.asarray(values,dtype=float)
+        if len(a)!=len(self.native_vertices) or not np.isfinite(a).all():
+            raise ValueError("registered atlas source field changed")
+        out=np.empty((len(self.target_vertices),)+a.shape[1:],dtype=float)
+        known=np.zeros(len(out),dtype=bool)
+        tol=self.geometry_tolerance_m if geometry else self.proxy_tolerance
+        for source,target,patch in self.patches:
+            q=patch.pose(a[source]) if geometry else patch.proxy(a[source])
+            old=known[target]
+            if np.any(old):
+                delta=q[old]-out[target[old]]
+                error=np.linalg.norm(delta,axis=1) if geometry else np.abs(delta)
+                if np.max(error)>tol:
+                    raise ValueError("registered atlas shared vertex disagreement")
+            out[target[~old]]=q[~old]
+            known[target]=True
+        if not known.all():
+            raise ValueError("registered atlas lost target address")
+        return out
+
+    def pose(self,posed):
+        y=self._glue(posed,geometry=True)
+        stretches=deformation_stretches(self.target_vertices,y,self.target_faces)
+        if np.min(stretches)<self.min_stretch or np.max(stretches)>self.max_stretch:
+            raise ValueError("registered atlas pose outside declared stretch bounds")
+        return y
+
+    def proxy(self,values):
+        return self._glue(values,geometry=False)
+
+    def evidence(self):
+        from ..garment.history_physics import carrier_digest
+        return {"scope":"declared multi-chart moving-anchor registration",
+                "native_carrier_sha256":carrier_digest(self.native_vertices,self.native_faces),
+                "target_carrier_sha256":carrier_digest(self.target_vertices,self.target_faces),
+                "geometry_tolerance_m":self.geometry_tolerance_m,"proxy_tolerance":self.proxy_tolerance,
+                "target_stretch_bounds":[self.min_stretch,self.max_stretch],
+                "patches":[p.evidence() for _,_,p in self.patches],"promotion":0}
