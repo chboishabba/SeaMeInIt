@@ -441,3 +441,102 @@ G8 general contact, friction, bending, compliance and empirical
 constitutive/process calibration, G9 production export and physical
 acceptance remain. No new CI, SLR dependency, merge, kernel or hardware
 execution.
+
+
+## 2026-12-08 — actual upstream common refinement and native ROM transport
+
+Proof counterpart: DASHI #1578
+[updated mathematical roadmap](https://github.com/chboishabba/dashi_agda/blob/efbb094d6611a4d19b99e1cebab61bab222625e7/Docs/roadmaps/SeaMeInItMorphologyHyperfabric20261206.md).
+JMD/DASHI owns integration; common refinement/Galerkin transfer,
+weighted SVD and work adjoints are classical prior art.
+Original ROM sample morphology/transfer contract remains valid:
+no presumed true inverse on native/fitted topology.
+
+- common_refinement.py: 48873d52, befda47b. Actual polygon
+  overlay of distinct positive P1 triangulations on an explicitly
+  shared chart, numerical area coverage checks, degree-two mass
+  integration, forward and reverse Galerkin maps, adjoint nodal
+  load map, per-face error and nodal incident-face envelope.
+  Bounded dense reference; chart measure, not automatic physical
+  area or anatomical registration.
+- body_cloth_map.py d425db14: original material anchor readback
+  with explicit body face, barycentric and tangent/normal residual;
+  independent cloth IDs, analytic moving-anchor tangent including
+  normalized normal derivative, transpose force scatter. No
+  assumption of persistent physical contact or equal body/cloth
+  mesh nodes.
+- basis.py 72f071aa: actual weighted SVD least squares and rank,
+  preserve historical encode adjoint. sampler_real.py eec9514e
+  uses new fit and retains uncompressed remapped kinematic proxy
+  and signed residual. Native archive writer and CLI 5adcbaca,
+  7d6330da, 7d9ab199; original native legality rejection sink.
+  Reader/aggregation 5910f4b6, 5c0be0ae restores original ordinal
+  identities through original sequence-aware PDA aggregation,
+  requires explicit demand/observations and reference-bound basis.
+  Native sampler admission is not body fit or PDA acceptance.
+- body_history_source.py bf8d18a2, 8c3585b2, 706cf768 and
+  partition_from_body_histories 66d3ef83, 1bff893a: original
+  body coefficients and uncompressed demand move through
+  independent cloth anchors or actual common-chart Galerkin
+  transfer. Verify matching ordered faces and anchor chart
+  coordinates; retain transfer error through history_physics.py
+  d8ce1d0d and original physical consumers. Explicit boundary
+  producer must supply cloth loads, heat, DOFs, anchors and
+  provenance. No pressure/load inferred from FD seam sensitivity.
+  Nodal-only route has no cross-face guarantee; common-overlay
+  route bounds P1 field in the declared chart, not continuous time.
+  Existing whole-design solver is consumed, not replaced.
+
+### Executed local controls
+
+5 pytest cases passed in 0.09 s (initial 0.14 s).
+Exact local Git blob matches:
+common_refinement.py d7f8f6a701be7b3e7e261aacf2121da9e704c2cd;
+body_cloth_map.py 500d1b45505df7ddcc5a75b3ffd398c7e39798db;
+tests/smii/meshing/test_remesh_work.py
+123f578772cc24b419563a322fe62293f20b4ccd.
+Native writer initially exact blob
+95cf7843e115d824ef6b41c155d44268dac1f68d; rerun after native
+reader addition and ordering correction using latest writer prefix
+from blob 715334a3861aa17da8433cd2ee8beef94de96d8c,
+3000 chars FNV32 954e8230. Basis fit method extract from blob
+7b18477dc0bea95825848d7d9d25ee7b15f1f3ee, trimmed method
+1270 chars FNV32 da5469c5. Original relevant basis and
+material_geometry helper excerpts copied into isolated namespace;
+not full package or actual sampler CLI.
+Square four-cell overlay, integral 1/3 vs .33333333333333326,
+face discrepancy .25, reverse projection differs; affine
+4-to-5-node nested transfer recovers exact-in-model field.
+Separate irregular 4-to-5-node control: six overlay cells,
+face errors .24511055, .24511055, .23076923, .23076923;
+nodal error envelope upper discrepancy comparison maximum
+floating slack 2.7755575615628914e-17. Moving-normal finite
+difference max 6.19093665221726e-11; work discrepancy
+2.7755575615628914e-17, net force sum to roundoff.
+Nonorthogonal fit coefficients [2,-1] (old adjoint [61,15]);
+weighted residual 4.44e-16. Rank-deficient fit rank one,
+coefficients [1,1], residual [-1,0,1] to roundoff.
+Native writer retained zero-weight sample, original ordinal,
+actual pose and uncompressed proxy, explicit rejected ordinal;
+missing roster refused.
+
+Actual original ROM -> distinct cloth -> combined overlay
+error regression and native archive -> original PDA ordinal
+regression written in tests/smii/garment/test_body_history_source.py
+(03d55394, e244249b), unexecuted. Full package, CLI, native
+archive reader/aggregation and real-asset acceptance unpaid.
+No clinical/physical validation or promoted garment.
+
+### Remaining terminal producer cut
+
+G1/G2 actual personal capture and anatomical baseline/goblin
+refusal; G3 actual shared multi-chart correspondence and partial
+coverage/inserted cloth identity; G4 actual admitted personal
+ROM (native archive available, no asset execution); G5 calibrated
+physical demand and boundary condition/observation providers;
+G6 sparse scalable geometry/Schur/refinement and continuous
+error; G7 generated cut candidates, actual ordered seam chains
+and allowance geometry; G8 general anatomical contact/friction,
+bending/seam compliance and physical/process calibration; G9
+fabrication and real wear acceptance. Preserve existing hard
+gates; no CI, merge, SLR dependency or kernel execution.
