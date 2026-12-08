@@ -35,3 +35,6 @@ def test_original_generator_same_physical_objective(tmp_path):
     assert report['selected_cut']==()
     paths=export_selected_pattern(pattern,report,tmp_path/'compare')
     assert paths['assembly'].is_file()
+    import json
+    manifest=json.loads(paths['manifest'].read_text())
+    assert manifest['cut_backend_comparison']['same_objective_comparison']['bt369']['best'][0]==stats['bt369']['best'][0]
