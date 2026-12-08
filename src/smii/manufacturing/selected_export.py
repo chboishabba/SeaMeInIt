@@ -1,0 +1,244 @@
+"""Strict selected-layout SVG/DXF serialization and geometric readback.
+
+Consumes winning charts, marks, allowances and affine placements as-is.
+Canonical sheet coordinates are Cartesian millimetres. SVG reverses its
+downward display Y; DXF retains Cartesian Y. No refit, reflatten, guessed
+allowance, nesting, or physical manufacturing certification here.
+"""
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import json
+import os
+import xml.etree.ElementTree as ET
+import numpy as np
+from shapely.geometry import Polygon,LineString,Point,box
+from shapely.strtree import STRtree
+
+
+def _points(a):
+    p=np.asarray(a,dtype=float)
+    if p.ndim!=2 or p.shape[1]!=2 or not len(p) or not np.isfinite(p).all():
+        raise ValueError("invalid selected layout coordinates")
+    return p
+
+
+def _close(a,b,tol):
+    if np.shape(a)!=np.shape(b) or not np.allclose(a,b,rtol=0,atol=tol):
+        raise ValueError("serialized or selected geometry changed")
+
+
+def selected_primitives(pattern,layout,*,tolerance_mm=1e-7):
+    """Reopen retained winning affine and verify actual material geometry."""
+    if not np.isfinite(tolerance_mm) or not 0<tolerance_mm<=1e-4:
+        raise ValueError("invalid export verification tolerance")
+    nesting=layout["nesting"]
+    width,height=float(nesting.fabric_width_mm),float(nesting.fabric_length_mm)
+    if (not np.isfinite([width,height]).all() or min(width,height)<=0
+            or nesting.unplaced_chart_ids or nesting.collision_count):
+        raise ValueError("incomplete selected nesting")
+    charts={c.chart_id:c for c in pattern.charts}
+    placed={p.chart_id:p for p in nesting.placements}
+    retained={c.chart_id:c for c in layout["charts"]}
+    if (not charts or len(charts)!=len(pattern.charts) or len(placed)!=len(nesting.placements)
+            or len(retained)!=len(layout["charts"]) or set(charts)!=set(placed)
+            or set(charts)!=set(retained) or set(charts)!=set(layout["cut_contours_mm"])):
+        raise ValueError("selected layout chart roster mismatch")
+    if tuple(pattern.seams)!=tuple(layout["seams"]):
+        raise ValueError("selected seam identity changed")
+    sheet=box(0.,0.,width,height)
+    primitives=[]
+    polys=[]
+    manifest=[]
+    grain=layout.get("grain_policy")
+    def emit(chart_id,layer,points,closed=False,feature=None):
+        p=_points(points)
+        if len(p)<(3 if closed else 2):
+            raise ValueError("degenerate selected vector primitive")
+        primitives.append({"id":str(len(primitives)),"chart_id":chart_id,"layer":layer,
+            "closed":bool(closed),"points_mm":p.copy(),"feature_id":feature})
+    for cid,c in charts.items():
+        old=retained[cid]
+        for name in ("uv_mm","local_faces","source_vertex_ids","source_face_ids"):
+            if not np.array_equal(getattr(c,name),getattr(old,name)):
+                raise ValueError("selected chart changed")
+        if (c.region_id!=old.region_id or c.features!=old.features or len(c.boundary_loops)!=1
+                or len(old.boundary_loops)!=1 or not np.array_equal(c.boundary_loops[0],old.boundary_loops[0])):
+            raise ValueError("selected marks or boundary changed")
+        p=placed[cid]
+        R=np.asarray(p.chart_affine,dtype=float)
+        shift=np.asarray(p.chart_translation_mm,dtype=float)
+        if (R.shape!=(2,2) or shift.shape!=(2,) or not np.isfinite(R).all()
+                or not np.isfinite(shift).all() or p.mirrored
+                or not np.allclose(R.T@R,np.eye(2),rtol=0,atol=1e-12)
+                or abs(np.linalg.det(R)-1)>1e-12):
+            raise ValueError("strict layout requires proper retained rigid transform")
+        def move(a):
+            return _points(a)@R.T+shift
+        cut=move(layout["cut_contours_mm"][cid])
+        _close(cut,p.offset_contour_mm,tolerance_mm)
+        # Use actual placed contour, not reconstructed geometry.
+        cut=_points(p.offset_contour_mm)
+        base=move(c.uv_mm[c.boundary_loops[0]])
+        polygon,base_poly=Polygon(cut),Polygon(base)
+        if (not polygon.is_valid or not base_poly.is_valid or min(polygon.area,base_poly.area)<=0
+                or not polygon.buffer(tolerance_mm).covers(base_poly)
+                or not sheet.buffer(tolerance_mm).covers(polygon)):
+            raise ValueError("invalid selected material or sheet coverage")
+        polys.append(polygon)
+        emit(cid,"CUT",cut,True)
+        emit(cid,"BASE",base,True)
+        for feature in c.features:
+            for mark in feature.marks:
+                kind=mark.kind.value
+                pts=move(mark.points_mm)
+                if kind not in ("sew","notch") or (kind=="notch" and feature.kind!="paired_seam_notch"):
+                    raise ValueError("unsupported mark in strict sewing layout")
+                line=LineString(pts)
+                if line.length<=0 or not polygon.buffer(tolerance_mm).covers(line):
+                    raise ValueError("mark outside selected material")
+                if kind=="notch" and polygon.boundary.distance(Point(pts[-1]))>tolerance_mm:
+                    raise ValueError("notch lost selected contour endpoint")
+                emit(cid,kind.upper(),pts,feature=feature.feature_id)
+        if grain is not None:
+            a=np.asarray(grain["chart_angles_rad"][cid],dtype=float)
+            angle=float(grain["sheet_warp_angle_rad"])
+            limit=float(grain["tolerance_rad"])
+            axis=np.array([np.cos(angle),np.sin(angle)])
+            actual=np.column_stack((np.cos(a),np.sin(a)))@R.T
+            error=np.arctan2(np.abs(actual[:,0]*axis[1]-actual[:,1]*axis[0]),
+                             np.abs(actual@axis))
+            if (a.shape not in ((1,),(len(c.local_faces),)) or not np.isfinite(error).all()
+                    or not np.isfinite(limit) or not 0<=limit<np.pi/2 or np.any(error>limit+1e-12)):
+                raise ValueError("selected transform violates actual sheet warp policy")
+            center=np.asarray(base_poly.representative_point().coords[0])
+            extent=float(np.linalg.norm(np.ptp(base,axis=0)))+1.
+            hit=base_poly.intersection(LineString([center-extent*axis,center+extent*axis]))
+            segments=[hit] if hit.geom_type=="LineString" else list(getattr(hit,"geoms",()))
+            valid=[q for q in segments if q.geom_type=="LineString" and q.length>0
+                   and q.distance(Point(center))<=tolerance_mm]
+            if not valid:
+                raise ValueError("grain mark cannot reopen chart interior")
+            ends=np.asarray(max(valid,key=lambda q:q.length).coords)[[0,-1]]
+            mid=ends.mean(axis=0)
+            emit(cid,"GRAIN",mid+.8*(ends-mid))
+        manifest.append({"chart_id":cid,"chart_affine":R.tolist(),
+            "chart_translation_mm":shift.tolist(),"cut_contour_mm":cut.tolist(),
+            "edge_width_mm":np.asarray(layout["edge_width_mm"][cid]).tolist(),
+            "chart":c.to_dict()})
+    tree=STRtree(polys)
+    for i,p in enumerate(polys):
+        for j in tree.query(p):
+            if j<i and p.intersection(polys[j]).area>tolerance_mm**2:
+                raise ValueError("selected placed material overlaps")
+    return {"width_mm":width,"height_mm":height,"primitives":tuple(primitives),
+            "charts":manifest,"grain_scope":"declared sheet warp" if grain is not None else "unvalidated; no grain mark"}
+
+
+def render_selected_svg(geometry):
+    """Millimetre SVG, with no decorative or guessed cutting primitives."""
+    ns="http://www.w3.org/2000/svg"
+    width,height=geometry["width_mm"],geometry["height_mm"]
+    root=ET.Element("svg",xmlns=ns,width=f"{width:.17g}mm",height=f"{height:.17g}mm",
+        viewBox=f"0 0 {width:.17g} {height:.17g}",attrib={"data-units":"mm","data-promotion":"0"})
+    colors={"CUT":"#222222","BASE":"#888888","SEW":"#2563eb","NOTCH":"#059669","GRAIN":"#9333ea"}
+    for row in geometry["primitives"]:
+        p=row["points_mm"].copy()
+        p[:,1]=height-p[:,1]
+        ET.SubElement(root,"polygon" if row["closed"] else "polyline",
+            id="primitive_"+row["id"],points=" ".join(f"{x:.17g},{y:.17g}" for x,y in p),
+            fill="none",stroke=colors[row["layer"]],attrib={"stroke-width":"0.1",
+            "data-layer":row["layer"],"data-chart":row["chart_id"]})
+    return ET.tostring(root,encoding="unicode",xml_declaration=True)
+
+
+def verify_selected_svg(text,geometry,tolerance_mm):
+    root=ET.fromstring(text)
+    w,h=geometry["width_mm"],geometry["height_mm"]
+    if root.tag!="{http://www.w3.org/2000/svg}svg" or root.get("data-units")!="mm":
+        raise ValueError("SVG units or root changed")
+    if not all(root.get(k,"").endswith("mm") for k in ("width","height")):
+        raise ValueError("SVG physical units missing")
+    _close([float(root.get("width")[:-2]),float(root.get("height")[:-2])],[w,h],tolerance_mm)
+    _close(list(map(float,root.get("viewBox").split())),[0.,0.,w,h],tolerance_mm)
+    if len(root)!=len(geometry["primitives"]):
+        raise ValueError("SVG primitive roster changed")
+    for element,row in zip(root,geometry["primitives"]):
+        tag="polygon" if row["closed"] else "polyline"
+        if (element.tag!="{http://www.w3.org/2000/svg}"+tag or element.get("id")!="primitive_"+row["id"]
+                or element.get("data-layer")!=row["layer"] or element.get("data-chart")!=row["chart_id"]
+                or element.get("transform") is not None):
+            raise ValueError("SVG primitive identity changed")
+        p=np.array([list(map(float,v.split(","))) for v in element.get("points").split()])
+        p[:,1]=h-p[:,1]
+        _close(p,row["points_mm"],tolerance_mm)
+
+
+def _write_dxf(path,geometry):
+    import ezdxf
+    doc=ezdxf.new("R2010")
+    doc.units=4  # INSUNITS: millimetres
+    doc.appids.new("SMII")
+    for layer in ("CUT","BASE","SEW","NOTCH","GRAIN"):
+        doc.layers.new(layer)
+    model=doc.modelspace()
+    for row in geometry["primitives"]:
+        entity=model.add_lwpolyline(row["points_mm"].tolist(),close=row["closed"],
+                                    dxfattribs={"layer":row["layer"]})
+        entity.set_xdata("SMII",[(1000,row["id"]),(1000,row["chart_id"])])
+    doc.saveas(path)
+
+
+def verify_selected_dxf(path,geometry,tolerance_mm):
+    import ezdxf
+    doc=ezdxf.readfile(path)
+    if doc.units!=4 or doc.audit().errors:
+        raise ValueError("DXF units or structure invalid")
+    entities=list(doc.modelspace())
+    if len(entities)!=len(geometry["primitives"]):
+        raise ValueError("DXF primitive roster changed")
+    for entity,row in zip(entities,geometry["primitives"]):
+        if (entity.dxftype()!="LWPOLYLINE" or entity.dxf.layer!=row["layer"]
+                or bool(entity.closed)!=row["closed"]
+                or [v.value for v in entity.get_xdata("SMII")]!=[row["id"],row["chart_id"]]
+                or entity.dxf.elevation!=0 or tuple(entity.dxf.extrusion)!=(0.,0.,1.)):
+            raise ValueError("DXF primitive identity changed")
+        points=entity.get_points("xyseb")
+        if any(any(v!=0 for v in p[2:]) for p in points):
+            raise ValueError("DXF unexpected widths or bulges")
+        _close([p[:2] for p in points],row["points_mm"],tolerance_mm)
+
+
+def write_selected_layout(pattern,report,output_dir,*,tolerance_mm=1e-7):
+    """Write and read back SVG/DXF + material identity manifest atomically.
+
+    Refuse existing target directory. The caller owns downstream machine
+    and physical validation; the returned promotion is always zero.
+    """
+    layout=report["evaluation"]["process_evaluation"]["strict_cut_realization"]
+    geometry=selected_primitives(pattern,layout,tolerance_mm=tolerance_mm)
+    target=Path(output_dir)
+    target.parent.mkdir(parents=True,exist_ok=True)
+    if target.exists():
+        raise ValueError("selected export target already exists")
+    with TemporaryDirectory(dir=target.parent,prefix=".smii-layout-") as temporary:
+        stage=Path(temporary)/"layout"
+        stage.mkdir()
+        svg=stage/"pattern.svg"
+        dxf=stage/"pattern.dxf"
+        svg.write_text(render_selected_svg(geometry),encoding="utf-8")
+        _write_dxf(dxf,geometry)
+        verify_selected_svg(svg.read_text(encoding="utf-8"),geometry,tolerance_mm)
+        verify_selected_dxf(dxf,geometry,tolerance_mm)
+        manifest={"schema":"smii.selected_layout.v1","promotion":0,
+            "source_mesh_sha256":pattern.source_mesh_sha256,"units":"mm",
+            "coordinate_system":"Cartesian sheet; SVG y=height-y",
+            "sheet_mm":[geometry["width_mm"],geometry["height_mm"]],
+            "grain_scope":geometry["grain_scope"],"verification_tolerance_mm":tolerance_mm,
+            "charts":geometry["charts"],"seams":[s.to_dict() for s in pattern.seams],
+            "primitives":[{**r,"points_mm":r["points_mm"].tolist()} for r in geometry["primitives"]],
+            "sha256":{p.name:sha256(p.read_bytes()).hexdigest() for p in (svg,dxf)}}
+        (stage/"manifest.json").write_text(json.dumps(manifest,allow_nan=False,indent=2),encoding="utf-8")
+        os.rename(stage,target)
+    return {"svg":target/"pattern.svg","dxf":target/"pattern.dxf",
+            "manifest":target/"manifest.json","promotion":0}
