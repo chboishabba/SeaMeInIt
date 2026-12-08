@@ -131,3 +131,65 @@ DOI 10.1145/1964921.1964966. Their measurement and piecewise linear cloth
 model motivates experimental identification, not a claim our constant
 Green-strain law reproduces their model. JMD/SMII owns the integration and
 conditional linear inverse of the existing SeaMeInIt operators.
+
+
+## Sewn-line characterization (same material lot)
+
+The existing zero-gap stitch and seam heat operators can now consume measured
+line coefficients rather than mesh-dependent per-node constants. Measure a
+known sewn reference length L (m), approximately uniform gap g (m) and
+signed axial restoring force F (N); independently measure a known uniform
+temperature jump dT (K) and net cross-seam heat Q (W). The declared linear
+models are F = k_line L g and Q = h_line L dT. Use separate training and
+holdout specimens and actual absolute errors, including fixture/heat-loss
+effects. Record the actual sewing process and material lot. Do not infer
+failure strength, chafe, fatigue, static friction or anisotropic response.
+
+Use SeamCoupon and calibrate_seam_line from smii.garment.seam_calibration.
+Supply scope="measured_coupon" only for actual physical observations. Set
+case["solver_policy"]["seam_line_law"] to the fit and
+case["split_load_policy"] = "reference_area"; do not also supply per-node
+stitch stiffness or seam conductance. The selected sewing process must
+match FullSuitPartitionConfig.seam_type and any supplied material/thermal
+coupon lot. For each paired rest edge, its mean side length is split equally
+between its two actual endpoint links. Repeated endpoint links accumulate
+tributary lengths. A shared unsplit endpoint has zero gap/temperature jump
+and needs no independent spring. The existing stitch and heat operators
+receive k_line times length and h_line times length. Constant gap and
+temperature jump give identical total energy and heat on subdivision;
+nonuniform jumps are lumped endpoint quadrature, not exact continuous
+line integration. Independent compliant nodes remain separate.
+Every admitted history must satisfy the measured maximum gap and
+temperature-jump envelope. The fit is a numerical characterization within
+this model, not a guarantee of seam safety.
+
+## Observed body residuals
+
+The legacy fit_from_scan helper is explicitly a sphere diagnostic, not SMPL-X
+fitting. Use smii.pipelines.addressed_scan.fit_addressed_scan with the
+actual articulated reference geometry in the calibrated scan frame and
+independently acquired ScanObservation sets. Each observation is an
+explicit original face ID and normalized barycentric address, observed 3D
+point (m), and absolute distance error (m). Do not generate anatomical
+addresses by unconstrained closest-point matches. The sparse inverse
+moves only vertices in the measured interpolation support, uses explicit
+ridge and edge-difference penalties, and retains all unobserved vertices
+at prior positions. A touched vertex is not necessarily individually
+identifiable. Holdout capture must touch the fitted support and fit within
+its error; distinct IDs are a trusted-input assertion of independence.
+The fit checks displacement, stretches and local orientation relative to
+the calibrated reference. It is a candidate, not final body authorization,
+rig validation, global injectivity or a posterior uncertainty guarantee.
+
+For actual same ordered material incidence, OrderedBodyTransport.bind
+reuses the existing moving-anchor residual at a deterministic incident
+native face per vertex, without constructing a global planar atlas.
+Use only if the same vertex identity is independently established.
+For differing topology use RegisteredBodyTransport/RegisteredBodyAtlas.
+The original BodyCarrier V2 gate and actual authorized final-export bytes
+remain mandatory for personal acceptance. Unobserved anatomy remains
+explicitly unvalidated; the scan fit must not be presented as a complete
+personal body or converted to a promoted receipt without the original
+evidence. The reference-to-observed geometry output and ordered transport
+can be consumed by the existing trusted local case factory after
+authorization; automatic acquisition of anatomical addresses is still open.
