@@ -555,7 +555,7 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
                       shell_reference_xyz=None, surface_policy=None,lagged_friction=None,
                       stitch_stiffness_n_per_m=None,seam_conductance_w_per_k=None,
                       refinement_policy=None,thermal_solver_policy=None,metric_damping_n_per_m=None,seam_line_law=None,
-                      seam_quadrature='lumped',thermal_step=None):
+                      seam_quadrature='lumped',thermal_step=None,tangential_return=None):
     """Staggered steady conduction and membrane solve on the SAME sewn nodes.
 
     Temperature-dependent face laws are evaluated at the actual nodal
@@ -612,6 +612,11 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
         else:
             raise ValueError("unknown surface contact backend")
     friction=()
+    if tangential_return is not None:
+        from .friction_history import TangentialReturn
+        if cage is None or lagged_friction is not None or not isinstance(tangential_return,TangentialReturn):
+            raise ValueError("stateful friction requires exclusive actual surface contact")
+        friction=(tangential_return,)
     if lagged_friction is not None:
         from .shell_energy import LaggedFriction
         if cage is None:
@@ -808,7 +813,13 @@ def physical_nodal_factors(node_count, *, hinge=None, stitch=None,
                 w=r[list(ids)].copy()
             add(f"contact:{i}",ids,lambda z,w=w,h=rhs:
                 0 if np.sum(w*z[:,:3])>=h-cage.numerical_slack_m else None)
-    if friction is not None:
+    from .friction_history import TangentialReturn
+    if isinstance(friction,TangentialReturn):
+        if len(friction.origins)!=node_count:
+            raise ValueError('friction factor carrier mismatch')
+        for i in range(node_count):
+            add(f'slip:{i}',(i,),lambda z,i=i:friction.unary_cost(i,z[0,:3]))
+    elif friction is not None:
         if len(friction.reference_xyz)!=node_count:
             raise ValueError("friction factor carrier mismatch")
         for i,(x,n,cap) in enumerate(zip(friction.reference_xyz,friction.normals,friction.capacity_n)):
