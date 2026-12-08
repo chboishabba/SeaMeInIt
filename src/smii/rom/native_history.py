@@ -30,6 +30,8 @@ def write_native_history(path, neutral_vertices, native_faces, rows, rejected,
     if (type(total_samples) is not int or total_samples<1
             or ordinals.dtype.kind not in "iu" or ordinals.shape!=(len(rows),)
             or len(set(ordinals))!=len(rows) or len(set(dropped))!=len(rejected)
+            or np.any(ordinals[1:]<=ordinals[:-1])
+            or any(type(row["ordinal"]) is not int for row in rejected)
             or set(ordinals)&set(dropped)
             or set(ordinals)|set(dropped)!=set(range(total_samples))
             or poses.shape!=(len(rows),*v.shape) or fields.shape!=(len(rows),len(v))
@@ -74,6 +76,7 @@ def read_native_history(path):
     dropped=[row["ordinal"] for row in rejected]
     if (not n or ids.shape!=(n,) or ids.dtype.kind not in "iu"
             or len(set(ids))!=n or any(type(i) is not int for i in dropped)
+            or np.any(ids[1:]<=ids[:-1])
             or len(set(dropped))!=len(dropped) or set(ids)&set(dropped)
             or set(ids)|set(dropped)!=set(range(meta["total_samples"]))
             or a["pose_id"].shape!=(n,) or a["pose_id"].dtype.kind!="U"
