@@ -184,6 +184,7 @@ class FullSuitPartitioner:
         law_for_chart, *, seam_weight_j_per_m, max_relative_seam_mismatch,
         material_id="diagnostic_membrane", chart_geometry=None,
         response_admissible=None, process_evaluate=None, assembled_evaluate=None,
+        score_ceiling_j=None, prune_outer_score=True,
     ):
         """Whole-domain alternative to named region partitioning.
 
@@ -204,14 +205,14 @@ class FullSuitPartitioner:
                       assembled_evaluate=(None if assembled_evaluate is None else
                           lambda *args: assembled_evaluate(material_id,*args)))
 
-        def evaluate(domain):
+        def evaluate(domain,ceiling=None):
             from .seam_topology import ordered_cut_seams
             try:
                 ordered_cut_seams(domain,[f"derived_{i}" for i in range(len(domain.charts))],
                     allowance_mm=self.config.allowance_mm,seam_type=self.config.seam_type)
             except ValueError:
                 return None
-            result = evaluate_domain(domain,motions,weights,law_for_chart,**policy)
+            result = evaluate_domain(domain,motions,weights,law_for_chart,score_ceiling_j=ceiling,**policy)
             if result is None or process_evaluate is None:
                 return result
             process = process_evaluate(material_id,deepcopy(domain),deepcopy(result))
@@ -228,7 +229,8 @@ class FullSuitPartitioner:
             return {**result,"mechanical_seam_score_j":result["score_j"],
                     "score_j":score,"process_evaluation":deepcopy(process)}
 
-        best, comparisons = select_cut_domain_result(xyz,tri,candidates,forbidden_edges,evaluate)
+        best, comparisons = select_cut_domain_result(xyz,tri,candidates,forbidden_edges,evaluate,
+            evaluate_bounded=evaluate if prune_outer_score else None,score_ceiling_j=score_ceiling_j)
         if best is None:
             return None, {"promotion":0,"comparisons":comparisons,
                           "blocker":"no_feasible_evaluated_candidate"}
@@ -280,6 +282,7 @@ class FullSuitPartitioner:
         self, vertices, faces, motions, weights, cuts, forbidden_edges,
         designs, *, seam_weight_j_per_m, max_relative_seam_mismatch,
         response_admissible, process_evaluate=None, assembled_evaluate=None,
+        prune_outer_score=True,
     ):
         """Evaluate a whole-domain finite joint cut/material/rest-metric family.
 
@@ -312,7 +315,8 @@ class FullSuitPartitioner:
                 max_relative_seam_mismatch=max_relative_seam_mismatch,
                 material_id=name,chart_geometry=geometry,
                 response_admissible=response_admissible,process_evaluate=process_evaluate,
-                assembled_evaluate=assembled_evaluate)
+                assembled_evaluate=assembled_evaluate,prune_outer_score=prune_outer_score,
+                score_ceiling_j=None if best is None else best[0][0])
             comparisons.append((name,report["comparisons"]))
             if pattern is None:
                 continue
@@ -335,7 +339,7 @@ class FullSuitPartitioner:
             source_histories, required_fields, cuts, forbidden_edges, designs, *,
             history_gate, seam_weight_j_per_m, max_relative_seam_mismatch,
             process_evaluate, conductance_for_design, solver_policy=None, cut_generation=None, manufacturing_policy=None,
-            trajectory_segments=(),sweep_policy=None,split_load_policy=None):
+            trajectory_segments=(),sweep_policy=None,split_load_policy=None,prune_outer_score=True):
         """Use admitted original ROM identities and coupled physics before selection.
 
         The source history producer supplies explicitly source-addressed cloth
@@ -402,7 +406,7 @@ class FullSuitPartitioner:
             seam_weight_j_per_m=seam_weight_j_per_m,
             max_relative_seam_mismatch=max_relative_seam_mismatch,
             response_admissible=None,process_evaluate=process_evaluate,
-            assembled_evaluate=evaluate)
+            assembled_evaluate=evaluate,prune_outer_score=prune_outer_score)
         return pattern,{**report,"history_gate_supplied":True,"geometry_generated_cuts":generated,
             "source_carrier_sha256":carrier_digest(vertices,faces),
             "basis_matrix_sha256":aggregation.basis_matrix_sha256,
