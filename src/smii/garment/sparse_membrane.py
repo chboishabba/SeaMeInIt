@@ -49,13 +49,17 @@ def membrane_metric(rest_uv,faces,xyz,law):
 def metric_direction(rest_uv,faces,xyz,law,force,free,*,damping_n_per_m):
     if not np.isfinite(damping_n_per_m) or damping_n_per_m<=0:
         raise ValueError("positive metric damping required")
-    mask=np.asarray(free,dtype=bool).ravel()
+    free=np.asarray(free)
+    force=np.asarray(force,dtype=float)
+    if free.shape!=np.shape(xyz) or free.dtype.kind!='b' or force.shape!=free.shape or not np.isfinite(force).all() or not np.any(free):
+        raise ValueError('invalid sparse free-force domain')
+    mask=free.ravel()
     rhs=np.asarray(force,dtype=float).ravel()[mask]
     H=membrane_metric(rest_uv,faces,xyz,law)
     H=H[mask,:][:,mask]+damping_n_per_m*sparse.eye(mask.sum(),format="csc")
     v=spsolve(H,rhs)
     if not np.isfinite(v).all() or (np.any(rhs!=0.) and rhs@v<=0.):
         raise ValueError("invalid metric descent")
-    result=np.zeros_like(xyz)
+    result=np.zeros(np.shape(xyz),dtype=float)
     result.ravel()[mask]=v
     return result
