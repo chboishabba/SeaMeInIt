@@ -86,3 +86,64 @@ def test_original_history_consistent_seam_distributed_and_transient():
         history_evaluator(rows,lambda *_:True,lambda *_:[1.,1.],
             {**policy,"thermal_history":{**policy["thermal_history"],"steps_s":[((0,"same"),.5)]}},
             split_load_policy="reference_area")
+
+
+def test_public_sewn_transient_export(tmp_path):
+    from test_public_native_acceptance import build_case
+    from smii.garment.full_suit_partition import FullSuitPartitioner,export_selected_pattern
+    from smii.rom.native_history import write_native_history
+    from smii.rom.basis import KernelBasis,KernelProjector
+    from smii.meshing.body_cloth_map import BodyClothMap
+    from smii.manufacturing.selected_export import selected_assembly_arrays
+    from copy import deepcopy
+    import json
+    c=build_case(tmp_path)
+    c.pop("scope")
+    v=np.array([[i*.1,j*.1,0.] for j in range(2) for i in range(3)])
+    f=np.array([[0,1,4],[0,4,3],[1,2,5],[1,5,4]])
+    x=v+[0,0,.1]
+    ids=np.array([0,0,2,1,0,2])
+    w=np.array([np.eye(3)[list(f[i]).index(j)] for j,i in enumerate(ids)])
+    co=BodyClothMap.bind(v,f,x,ids,w,np.tile([0.,0.,.1],(6,1)),tolerance_m=1e-12)
+    archive=write_native_history(tmp_path/"sewn.npz",v,f,
+        [{"pose_id":"same","weight":float(i==0),"vertices":v+[0.,0.,.1*i],
+          "field":np.full(6,i,dtype=float),"metadata":{"source_ordinal":i}} for i in (0,3)],
+        [{"ordinal":i,"pose_id":"rejected","reason":"sampler_legality_filter","score":1.} for i in (1,2)],
+        total_samples=4,provenance={"fixture":"synthetic"})
+    c.update(archive=archive,projector=KernelProjector(KernelBasis.from_arrays(np.eye(6),vertices=v)),
+        cloth_vertices=x,cloth_faces=f,correspondence=co,common_refinement=None,cuts=[[(1,4)]],
+        demand_provider=lambda *_:{"cap":np.full(6,330.)},
+        conductance_for_design=lambda *_:[1.]*4,split_load_policy="reference_area")
+    def bc(key,body,cloth,demand):
+        free=np.zeros((6,3),dtype=bool)
+        free[4,0]=True
+        q=np.zeros((4,3,3))
+        q[:,:,0]=.1
+        return dict(provenance="synthetic",applied_n=np.zeros((6,3)),free_mask=free,
+            heat_w=np.zeros(6),fixed_k={i:300. for i in (0,1,2,3,5)},separator=[4],
+            reference_traction_n_per_m2=q,reference_heat_w_per_m2=np.ones((4,3))*2)
+    c["boundary_conditions"]=bc
+    c["solver_policy"].update(seam_line_law=seam_fit(),seam_quadrature="consistent",
+        thermal_history=dict(capacity_j_per_k=np.ones(6)*2,initial_temperature_k=np.ones(6)*300,
+                             steps_s=[((0,"same"),.5),((3,"same"),.5)]))
+    pattern,report=FullSuitPartitioner().partition_from_native_history(**c)
+    assert pattern is not None and report["selected_material_design"]=="a"
+    assert report["selected_cut"]==((1,4),)
+    out=export_selected_pattern(pattern,report,tmp_path/"sewn")
+    manifest=json.loads(out["manifest"].read_text())
+    assert manifest["seam_quadrature"]=="consistent"
+    assert manifest["seam_calibration"]["scope"]=="synthetic"
+    with np.load(out["assembly"],allow_pickle=False) as a:
+        assert a["xyz_m"].shape==(2,8,3)
+        np.testing.assert_array_equal(a["ordinal"],[0,3])
+        np.testing.assert_array_equal(a["weight"],[1.,0.])
+        np.testing.assert_array_equal(a["thermal_dt_s"],[.5,.5])
+        np.testing.assert_array_equal(a["previous_temperature_k"][1],a["temperature_k"][0])
+        np.testing.assert_allclose(a["assembled_applied_n"].sum(axis=1),[[.002,0,0]]*2)
+        np.testing.assert_allclose(a["assembled_heat_w"].sum(axis=1),[.04,.04])
+        np.testing.assert_allclose(a["capacity_j_per_k"].sum(axis=1),[12.,12.])
+        assert a["temperature_k"][1].max()>a["temperature_k"][0].max()
+    bad=deepcopy(report["evaluation"]["assembled_physics"])
+    bad["histories"][1]["result"]["thermal"]["previous_temperature_k"][0]+=.1
+    with pytest.raises(ValueError,match="predecessor or storage"):
+        selected_assembly_arrays(pattern,bad,tolerance_mm=1e-7)
