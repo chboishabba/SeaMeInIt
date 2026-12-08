@@ -540,3 +540,162 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
             "chart_xyz_m":tuple(x[m] for m in assembly["chart_to_assembly"]),
             "chart_temperature_k":tuple(thermal_result["temperature_k"][m]
                                         for m in assembly["chart_to_assembly"])}
+
+
+def physical_nodal_factors(node_count, *, hinge=None, stitch=None,
+                           seam_conductance_w_per_k=None, thermal_scale_j_per_wk=0.,
+                           cage=None, friction=None, applied_n=None, heat_w=None,
+                           candidates=None, process_cost_j=0.):
+    """Compile existing physical response owners on their exact local supports.
+
+    Thermal Dirichlet functional and dead-load potential are numerical
+    design-surrogate terms, not the stored-energy selection objective or
+    a certificate of equilibrium. Signed unary terms are shifted by their
+    exact finite minimum; retain the offset for objective readback.
+    """
+    from .shell_energy import HingeBending
+    factors=[]
+    offset=Fraction(0)
+    def add(name,nodes,fn):
+        factors.append(NodalFactor(name,tuple(map(int,nodes)),fn))
+    if not np.isfinite(thermal_scale_j_per_wk) or thermal_scale_j_per_wk<0:
+        raise ValueError("invalid thermal objective scale")
+    if hinge is not None:
+        for i,((a,b,u,v),k,phase) in enumerate(zip(hinge.hinges,hinge.stiffness_j,hinge.rest_phase)):
+            ids=tuple(sorted(set(hinge.faces[[a,b]].ravel())))
+            index={j:t for t,j in enumerate(ids)}
+            faces=np.array([[index[j] for j in row] for row in hinge.faces[[a,b]]])
+            local=HingeBending(faces,((0,1,index[u],index[v]),),np.array([k]),np.array([phase]))
+            add(f"hinge:{i}",ids,lambda z,h=local:h.response(z[:,:3])[0])
+    if stitch is not None:
+        for i,((a,b),k) in enumerate(zip(stitch.pairs,stitch.stiffness_n_per_m)):
+            add(f"stitch:{i}",(a,b),lambda z,k=k:float(.5*k*np.sum((z[0,:3]-z[1,:3])**2)))
+        if seam_conductance_w_per_k is not None:
+            sk=np.broadcast_to(np.asarray(seam_conductance_w_per_k,dtype=float),(len(stitch.pairs),))
+            if not np.isfinite(sk).all() or np.any(sk<0):
+                raise ValueError("invalid seam heat factor")
+            for i,((a,b),k) in enumerate(zip(stitch.pairs,sk)):
+                add(f"seam_heat:{i}",(a,b),lambda z,k=k:float(.5*thermal_scale_j_per_wk*k*(z[0,3]-z[1,3])**2))
+    elif seam_conductance_w_per_k is not None:
+        raise ValueError("thermal seam factors require actual paired incidence")
+    if cage is not None:
+        if cage.node_count!=node_count:
+            raise ValueError("contact factor carrier mismatch")
+        for i,(row,rhs) in enumerate(zip(cage.matrix,cage.offset)):
+            r=row.reshape(node_count,3)
+            ids=tuple(np.flatnonzero(np.any(r!=0,axis=1)))
+            w=r[list(ids)].copy()
+            add(f"contact:{i}",ids,lambda z,w=w,h=rhs:
+                0 if np.sum(w*z[:,:3])>=h-cage.numerical_slack_m else None)
+    if friction is not None:
+        if len(friction.reference_xyz)!=node_count:
+            raise ValueError("friction factor carrier mismatch")
+        for i,(x,n,cap) in enumerate(zip(friction.reference_xyz,friction.normals,friction.capacity_n)):
+            def slip(z,x=x,n=n,cap=cap):
+                d=z[0,:3]-x
+                t=d-n*(n@d)
+                return float(cap*(np.sqrt(t@t+friction.smoothing_m**2)-friction.smoothing_m))
+            add(f"slip:{i}",(i,),slip)
+    if applied_n is not None or heat_w is not None:
+        if candidates is None or len(candidates)!=node_count:
+            raise ValueError("signed potential needs actual finite candidate family")
+        load=np.zeros((node_count,3)) if applied_n is None else np.asarray(applied_n,dtype=float)
+        heat=np.zeros(node_count) if heat_w is None else np.asarray(heat_w,dtype=float)
+        if load.shape!=(node_count,3) or heat.shape!=(node_count,) or not np.isfinite(load).all() or not np.isfinite(heat).all():
+            raise ValueError("invalid potential source")
+        for i,(f,q) in enumerate(zip(load,heat)):
+            def signed(z,f=f,q=q):
+                return Fraction.from_float(float(-f@z[0,:3]-thermal_scale_j_per_wk*q*z[0,3]))
+            minimum=min(signed(np.asarray([z])) for z in candidates[i])
+            offset+=minimum
+            add(f"source:{i}",(i,),lambda z,fn=signed,m=minimum:fn(z)-m)
+    if not np.isfinite(process_cost_j) or process_cost_j<0:
+        raise ValueError("invalid fixed process cost")
+    if process_cost_j:
+        add("process:fixed",(0,),lambda z:float(process_cost_j))
+    return tuple(factors),offset
+
+
+def refine_nodal_design(uv,faces,candidates,laws,conductance,*,extra_factors=(),
+                        objective_offset=Fraction(0),initial_active=(),max_rounds=32,
+                        max_trials=100000,**policy):
+    """Whole relaxed solve -> reopen exact omitted-factor debt -> refine.
+
+    All face factors are retained. Dropping a nonnegative cost/hard guard
+    enlarges the feasible family and lower-bounds the full finite objective.
+    Each full-feasible reopened state is an upper bound. At least one
+    omitted factor is restored per nonterminal round. Budget exhaustion
+    retains only previously established bounds and full-feasible states.
+    No claim about a continuous domain, physical equilibrium, or a
+    different whole-garment manufacturing objective.
+    """
+    factors=tuple(extra_factors)
+    by_name={f.name:f for f in factors}
+    active=set(initial_active)
+    if (len(by_name)!=len(factors) or not active.issubset(by_name)
+            or type(max_rounds) is not int or max_rounds<1
+            or type(max_trials) is not int or max_trials<1):
+        raise ValueError("invalid factor refinement policy")
+    offset=Fraction(objective_offset)
+    lower=None
+    upper=None
+    incumbent=None
+    history=[]
+    trials=0
+    reason="round_budget"
+    for _ in range(max_rounds):
+        try:
+            out=compile_nodal_design(uv,faces,candidates,laws,conductance,
+                extra_factors=tuple(f for f in factors if f.name in active),
+                max_trials=max_trials-trials,**policy)
+        except SeparatorBudgetExceeded:
+            reason="trial_budget"
+            break
+        if out is None:
+            reason="infeasible"
+            if incumbent is not None:
+                raise ValueError("inconsistent finite relaxation: feasible incumbent but empty relaxation")
+            return {"status":reason,"lower":None,"upper":None,"incumbent":None,
+                    "history":tuple(history),"promotion":0}
+        trials+=out["trials"]
+        lb=out["objective"]+offset
+        if lower is not None and lb<lower:
+            raise ValueError("nonmonotone finite factor lower bound")
+        lower=lb
+        debt=[]
+        rejected=[]
+        for f in factors:
+            if f.name in active:
+                continue
+            v=f.evaluate(out["state"][list(f.nodes)].copy())
+            if v is None:
+                rejected.append(f.name)
+            else:
+                q=Fraction(v)
+                if q<0:
+                    raise ValueError("negative omitted factor invalidates relaxation")
+                debt.append((q,f.name))
+        if not rejected:
+            full=lb+sum((q for q,_ in debt),Fraction(0))
+            if upper is None or full<upper:
+                upper=full
+                incumbent={**out,"objective":full,"relaxed_objective":lb,
+                           "full_factor_names":tuple(by_name)}
+        history.append({"active":tuple(sorted(active)),"lower":lower,"upper":upper,
+                        "refused":tuple(rejected),"debt":tuple(debt)})
+        if upper is not None and lower==upper:
+            reason="exact_finite_optimum"
+            break
+        if upper is not None and lower>upper:
+            raise ValueError("lower bound exceeds feasible incumbent")
+        if rejected:
+            active.add(min(rejected))
+        elif debt:
+            active.add(max(debt)[1])
+        else:
+            raise ValueError("unresolved objective without omitted factors")
+        if trials>=max_trials:
+            reason="trial_budget"
+            break
+    return {"status":reason,"lower":lower,"upper":upper,"incumbent":incumbent,
+            "history":tuple(history),"trials":trials,"promotion":0}
