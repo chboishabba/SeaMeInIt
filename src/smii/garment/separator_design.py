@@ -35,7 +35,8 @@ def thermal_face_matrix(xyz, sheet_conductance_w_per_k):
 
 
 def solve_thermal_separator(xyz, faces, conductance, fixed_k, heat_w, separator, *,
-                            seam_links=None, seam_conductance_w_per_k=None):
+                            seam_links=None, seam_conductance_w_per_k=None,
+                            backend='auto', max_schur_entries=1000000):
     """Static Dirichlet conduction with actual interior elimination/reopening.
 
     fixed_k maps node to prescribed absolute temperature. heat_w is nodal
@@ -53,10 +54,23 @@ def solve_thermal_separator(xyz, faces, conductance, fixed_k, heat_w, separator,
             or not fixed_k or any(type(i) is not int or not 0<=i<n for i in fixed_k)
             or any(not np.isfinite(t) or t<=0 for t in fixed_k.values())):
         raise ValueError("invalid thermal domain")
-    K=np.zeros((n,n))
+    from scipy import sparse
+    from scipy.sparse.linalg import splu, LinearOperator, cg
+    if backend not in ('auto','dense','sparse') or type(max_schur_entries) is not int or max_schur_entries<1:
+        raise ValueError('invalid thermal backend policy')
+    sparse_mode=backend=='sparse' or (backend=='auto' and n>256)
+    rows=[]; cols=[]; values=[]
+    K=None if sparse_mode else np.zeros((n,n))
+    def add(ids,block):
+        if sparse_mode:
+            rows.extend(np.repeat(ids,len(ids)))
+            cols.extend(np.tile(ids,len(ids)))
+            values.extend(block.ravel())
+        else:
+            K[np.ix_(ids,ids)]+=block
     neighbors=[set() for _ in range(n)]
     for face,ki in zip(faces,k):
-        K[np.ix_(face,face)] += thermal_face_matrix(xyz[face],ki)
+        add(face,thermal_face_matrix(xyz[face],ki))
         for v in face:
             neighbors[v].update(int(j) for j in face if j!=v)
     if (seam_links is None)!=(seam_conductance_w_per_k is None):
@@ -71,10 +85,7 @@ def solve_thermal_separator(xyz, faces, conductance, fixed_k, heat_w, separator,
     if not np.isfinite(sk).all() or np.any(sk<0):
         raise ValueError("invalid thermal seam conductance")
     for (a,b),value in zip(links,sk):
-        K[a,a]+=value
-        K[b,b]+=value
-        K[a,b]-=value
-        K[b,a]-=value
+        add(np.array([a,b]),value*np.array([[1.,-1.],[-1.,1.]]))
         if value>0:
             neighbors[a].add(int(b))
             neighbors[b].add(int(a))
@@ -89,6 +100,9 @@ def solve_thermal_separator(xyz, faces, conductance, fixed_k, heat_w, separator,
             pending.append(j)
     if len(reached)!=n:
         raise ValueError("thermal component lacks a Dirichlet anchor")
+    if sparse_mode:
+        K=sparse.coo_matrix((values,(rows,cols)),shape=(n,n)).tocsc()
+        K.eliminate_zeros()
     fixed=sorted(fixed_k)
     free=sorted(set(range(n))-set(fixed))
     b=sorted(set(separator))
@@ -96,28 +110,70 @@ def solve_thermal_separator(xyz, faces, conductance, fixed_k, heat_w, separator,
         raise ValueError("separator must retain actual free nodes")
     i=sorted(set(free)-set(b))
     rhs=heat-K[:,fixed]@np.array([fixed_k[j] for j in fixed])
-    A=K[np.ix_(i,i)]
-    B=K[np.ix_(i,b)]
-    D=K[np.ix_(b,b)]
-    if i:
-        np.linalg.cholesky(A)
-        X=np.linalg.solve(A,B)
-        y=np.linalg.solve(A,rhs[i])
-        S=D-B.T@X
-        r=rhs[b]-B.T@y
-    else:
-        S,r=D,rhs[b]
-    np.linalg.cholesky(S)
     t=np.zeros(n)
     t[fixed]=[fixed_k[j] for j in fixed]
-    t[b]=np.linalg.solve(S,r)
-    if i:
-        t[i]=y-X@t[b]
+    if sparse_mode:
+        A=K[i,:][:,i].tocsc()
+        B=K[i,:][:,b].tocsc()
+        D=K[b,:][:,b].tocsc()
+        try:
+            lu=splu(A) if i else None
+        except RuntimeError as exc:
+            raise ValueError("singular sparse thermal interior") from exc
+        y=lu.solve(rhs[i]) if i else np.empty(0)
+        r=rhs[b]-B.T@y
+        def action(z):
+            return D@z-(B.T@lu.solve(B@z) if i else 0.)
+        # Do not allocate an interior-by-interface dense inverse or a
+        # dense Schur matrix when the declared budget would be exceeded.
+        if len(b)*(len(i)+len(b))<=max_schur_entries:
+            X=lu.solve(B.toarray()) if i else np.empty((0,len(b)))
+            S=D.toarray()-B.T@X
+            S=(S+S.T)/2
+            np.linalg.cholesky(S)
+            t[b]=np.linalg.solve(S,r)
+            method='sparse_explicit_schur'
+        else:
+            S=None
+            op=LinearOperator((len(b),len(b)),matvec=action,dtype=float)
+            diag=D.diagonal()
+            if np.any(diag<=0):
+                raise ValueError("nonpositive thermal interface diagonal")
+            pre=LinearOperator(op.shape,matvec=lambda z:z/diag,dtype=float)
+            # Solve for a temperature increment to reduce cancellation
+            # from the absolute-K offset.
+            baseline=np.full(len(b),float(np.mean(t[fixed])))
+            delta,info=cg(op,r-action(baseline),M=pre,rtol=1e-12,atol=1e-11,
+                          maxiter=max(100,10*len(b)))
+            if info!=0:
+                raise ValueError("matrix-free thermal Schur solve did not converge")
+            t[b]=baseline+delta
+            method='sparse_matrix_free_schur'
+        if i:
+            t[i]=lu.solve(rhs[i]-B@t[b])
+    else:
+        A=K[np.ix_(i,i)]
+        B=K[np.ix_(i,b)]
+        D=K[np.ix_(b,b)]
+        if i:
+            np.linalg.cholesky(A)
+            X=np.linalg.solve(A,B)
+            y=np.linalg.solve(A,rhs[i])
+            S=D-B.T@X
+            r=rhs[b]-B.T@y
+        else:
+            S,r=D,rhs[b]
+        np.linalg.cholesky(S)
+        t[b]=np.linalg.solve(S,r)
+        if i:
+            t[i]=y-X@t[b]
+        method='dense_schur'
     if not np.isfinite(t).all() or np.any(t<=0):
         raise ValueError("nonphysical absolute temperature")
     residual=K@t-heat
     return {"temperature_k":t,"free_residual_w":residual[free],
             "fixed_reaction_w":residual[fixed],"schur":S,
+            "thermal_backend":method,"matrix_nnz":int(K.nnz if sparse_mode else np.count_nonzero(K)),
             "seam_heat_flux_w":sk*(t[links[:,0]]-t[links[:,1]]),
             "interior":tuple(i),"separator":tuple(b),"promotion":0}
 
@@ -464,7 +520,7 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
                       hinge_stiffness_j=None, preferred_hinge_angle_rad=None,
                       shell_reference_xyz=None, surface_policy=None,lagged_friction=None,
                       stitch_stiffness_n_per_m=None,seam_conductance_w_per_k=None,
-                      refinement_policy=None):
+                      refinement_policy=None,thermal_solver_policy=None):
     """Staggered steady conduction and membrane solve on the SAME sewn nodes.
 
     Temperature-dependent face laws are evaluated at the actual nodal
@@ -518,7 +574,7 @@ def solve_coupled_cut(domain, uv_by_chart, initial_xyz, laws, conductance,
     def thermal(y):
         return solve_thermal_separator(y,faces,conductance,fixed_k,heat_w,separator,
             seam_links=assembly['seam_node_pairs'] if compliant else None,
-            seam_conductance_w_per_k=seam_conductance_w_per_k)
+            seam_conductance_w_per_k=seam_conductance_w_per_k,**dict(thermal_solver_policy or {}))
     def mechanical(y,t,steps):
         return solve_membrane_equilibrium(None,faces,y,material(t),applied_n,free_mask,
             face_rest_uv=assembly["face_rest_uv"],lower_bound_m=lower_bound_m,
