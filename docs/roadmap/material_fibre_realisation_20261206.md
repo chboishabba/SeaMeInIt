@@ -1805,3 +1805,156 @@ laws, not merely local QR counts. Condensed active constrained solve,
 whole-body runtime and memory, actual real atlas/calibrated RAW and
 lighting, independent personal morphology, ROM and manufacturing.
 No real-body promotion, SLR or CI.
+
+
+## 2026-12-09 — recursive square-root separators and tolerance-limited correction
+
+Extend existing regional_schur and SchurCaptureResident using the RTX
+coarse/fine equation-retention principle, not a new optical model.
+At each level independent interior thin QR gives the projected system
+B=P A_s, c=P b, P=I-Q Q^T on each disjoint actual row support. Form
+local projected columns only on their actual separator support; retain
+separator-only rows. No global dense normal equations in this route.
+Then repeat on the surviving column IDs with nested material ownership.
+The exact minimized objective at every retained state equals the
+reopened objective, by orthogonal decomposition and full-rank interior
+QR. Compose minimization and reverse readback. Recheck stationarity
+of each reduced system on reverse readback and the original system at
+the final candidate. Real identities do not certify floating QR rank,
+conditioning or forward error.
+
+schur_refinement.py: projected_columns charges local projected
+row-by-column entries before dense projection; stores sparse result,
+retaining even tiny nonzero coefficients (no heuristic dropping).
+nested_separator accepts ownership arrays on the original columns,
+restricts them to surviving IDs, skips no-op levels without changing
+column mapping, verifies actual cross-interior row incidence via
+RegionalSchur. Aggregate projected and QR entry budgets, including
+reused QR; per-block dimension bound. These are logical entry budgets,
+not process RSS/workspace or factorization operation caps.
+Root may retain separator LSQR or eliminate its entire small remaining
+block by QR. Zero root separator LSQR iterations is NOT zero solve work.
+Current projected system retains original row count at every level;
+does not yet compress the orthogonal complement into fewer rows.
+No guarantee that given partition yields low fill, fast root or
+a feasible budget; no general 369 partition optimality claimed.
+
+fit_direct_capture opt-in parent_regions (up to 8 arrays on original
+faces, each child region must have exactly one parent), with
+regional_schur=True and explicit face_regions. Fine and parent
+separator assignments derived from actual incident face labels;
+actual projected support rechecked. max_projected_entries default
+5,000,000. The caller supplies the hierarchy; synthetic test groups
+3x3 cells into 9x9 patches and a root. Shared vertex DOFs never copied.
+SchurCaptureResident stages upper factor objects keyed by surviving
+original column IDs; reuse only if owner roster agrees and actual
+ordered interior CSR matches, via the existing equality check.
+Changed separator coefficients or local interior projections can
+rebuild ancestors while unaffected siblings retain Q/R. Still form
+all reduced projected blocks on each nested solve; not support-local
+coefficient acquisition. A bounded-correction stage can discard
+retained upper factors; no automatic cross-policy upper reuse guarantee.
+All previous original camera, normal, geometry, visibility, holdout,
+and atomic resident publication gates unchanged. Active cones still
+use full sparse constrained solve; hierarchy is initializer only.
+
+Optional initializer_tolerance_m>0 requires caller's resident and Schur.
+For warm separator s0 on revised operator, reopen interiors, compute
+full gradient on ORIGINAL unscaled augmented least-squares system
+using column scale transport. By positive explicit ridge, physical
+initializer distance to exact regularized LS solution is bounded by
+||A^T(Au-b)||/(D ridge). First check old separator with new interior
+readback. Otherwise rank separator coordinates by absolute projected
+gradient, deterministic stable order, grow requested subset sizes
+3,9,27,... up to max_local_separator_dofs (default 81). Solve only
+selected projected columns, retaining other coordinates at old values.
+Each proposed candidate reopens all interiors and checks full original
+residual bound, including omitted coordinates. Nonfinite bound refuses;
+failure to meet tolerance within local active/iteration/projected-entry
+budget falls back to complete coupled (nested if supplied) solve.
+Restricted iteration/fill budgets aggregate across local trials;
+fallback has its separate original budgets. Failed trial work is not
+included in final successful route's iteration count. This is a
+heuristic ordering with a full-residual acceptance gate, not optimal
+regional scheduling or support-local traversal. The error diagnostic
+is evaluated in ordinary f64, not a directed-rounded certificate.
+Tolerance pertains to regularized initializer, NOT anatomical
+uncertainty, physical accuracy or constrained optimum. Measurement
+uncertainty unchanged. Bounded state never replayed as exact, tolerance
+must be rechecked or exact solve redone. Original physical gates
+may still refuse a bounded initializer.
+
+```plantuml
+@startuml
+skinparam monochrome true
+rectangle "Edited original augmented capture equations" as A
+rectangle "Retained fine factors and actual row incidence" as F
+rectangle "Projected separator / parent QR" as P
+rectangle "Bounded root solve" as R
+rectangle "Reverse nested readback" as B
+rectangle "Warm restricted correction (3,9,27,...)" as C
+rectangle "Full original initializer residual budget" as E
+rectangle "Original constraint / visibility / holdout gates" as G
+A --> F
+F --> P
+P --> R
+R --> B
+F --> C
+C --> E
+E --> P : unmet tolerance
+E --> G : admitted approximation
+B --> G
+@enduml
+```
+
+Executed isolated local tests with OPENBLAS_NUM_THREADS=1: 58 passed
+in 15.15s (7 new, 51 previous) and previous 20 acquisition tests
+passed in .86s; total 78. Exact matched local/remote blobs:
+schur_refinement 20bda63fccf52ec0b8273ea323abd229f38fcd1f;
+regional_schur f5f8a4183a9bfeb7585cc5196d07d7a29f62112e;
+regional_capture a4a7544da81b9e5170c37aaa5d21061e49e30928;
+direct_capture 4fe5547dcfd5dcfda1088be02f16762e988a84ba;
+test_schur_refinement 19a4b47c2646d940da10cf573300696ed08037a9.
+40 seeded projected-column and three-level independent dense lstsq
+comparisons (1e-10 absolute test tolerance), skipped no-op level
+control, exact reuse of upper factors after edits, restricted
+three-coordinate correction in six-coordinate independent toy,
+refusal when another omitted coordinate is edited under same cap,
+loose tolerance zero-coordinate admission, actual capture unchanged
+bounded replay and tightened exact policy, holdout rollback, active
+normal fallback, hierarchy and fill budget refusals. Actual connected
+144-vertex fixture 432->189->69->0 remaining separator DOFs with
+16 fine, 3 parent interior blocks and 1 root; 164778 projected and
+762318 charged QR entries. 324-vertex fixture 972->465->105->0 with
+36 fine, 4 parent and 1 root; 429678 projected and 2485134 charged
+QR entries. Root QR handles remaining 69/105 DOFs; no root LSQR.
+Max coordinate differences vs one-level 1.592e-11m and 1.060e-11m.
+Relative original stationarity 9.9515e-18 and 7.5137e-18.
+Single end-to-end single-thread samples one-level .41845s vs nested
+.38683s, and 1.10434s vs 1.00870s respectively. Not robust timing,
+no scaling claim; larger QR storage and root cost explicitly retained.
+Local .002px edit: 144 fixture reuse [15,2,0] of [16,3,1];
+324 fixture [35,3,0] of [36,4,1], warm agrees with cold edited.
+Synthetic visualization generated and inspected (155 shared fine
+vertices, 35 coarse in 324 fixture). No edited actual capture
+restricted nonzero correction admission demonstrated: the bounded
+nonzero example is the independent six-coordinate model; actual
+capture bounded replay is unchanged equations. No real camera,
+licensed asset, whole-body measurement or installed checkout run.
+Prior art inherited from Demmel et al. 2021 square-root bundle
+adjustment and Paige/Saunders LSQR. No claim of new QR or nested
+dissection mathematics.
+
+DASHI existing SeparatorGlueExact adds NestedMinimum: compose lower
+bounds and realizing readback, yielding global minimizing witness
+from a coarse minimizer; FullResidualBudget finite additive bound
+and omitted residual counterexample. Source written, kernel not
+checked. Continuous QR and ridge residual norm theorem, real
+measurement soundness and numerical enclosure separate.
+Remaining: compact complementary-row factors and nested root
+preconditioning, support-local projected block acquisition and actual
+real whole-body scale, meaningful bounded corrections under realistic
+conditioning, condensed active nonlinear solve, real raw-image
+material atlas/camera/light acquisition and independent personal
+morphology, personalized ROM and manufacture. No CI, SLR or
+physical promotion.
