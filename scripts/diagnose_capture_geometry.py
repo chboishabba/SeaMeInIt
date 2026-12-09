@@ -18,6 +18,7 @@ from avatar_model import BodyModel
 from smii.body.multiview.identifiability import profile_shape_jacobian, profiled_vertex_bounds
 from smii.body.multiview.capture_remainder import skeleton_capture
 from smii.body.multiview.active_capture import CaptureBlock, rank_acquisitions
+from smii.body.multiview.surface_observability import skeletal_surface_modes, length_observation
 from smii.pipelines.differential_fit import data_gradients, shape_mode_displacements
 from smii.pipelines.fit_from_images import _REPROJECTION_JOINT_INDEX
 
@@ -87,7 +88,7 @@ def capture_response(body, payload, *, max_rows=512, return_jacobians=False, ret
 
 
 def plan_capture_acquisition(plan, rest, basis, parents, mean_pose, modes,
-                             current, current_bound, shape_radius):
+                             current, current_bound, shape_radius, *, shaped=None):
     """Compare explicitly calibrated hypothetical views and signed template spans."""
     targets = np.asarray(plan["vertex_ids"])
     tolerance = np.asarray(plan["tolerances"], dtype=float)
@@ -116,6 +117,26 @@ def plan_capture_acquisition(plan, rest, basis, parents, mean_pose, modes,
             free = np.repeat([rr > 0, rs > 0, rt > 0], [3*len(rest), 1, 2])
             candidates[key] = CaptureBlock(jac[:, :k], jac[:, k:][:, free],
                 spec["observation_radius"], 2*float(np.linalg.norm(radii)), rem)
+        elif spec["kind"] == "template_distance":
+            i, j = spec["vertices"]
+            if (shaped is None or np.shape(shaped) != modes.shape[:2]
+                    or type(i) is not int or type(j) is not int or i == j
+                    or not 0 <= i < len(modes) or not 0 <= j < len(modes)):
+                raise ValueError("Invalid neutral-template distance addresses")
+            row, obs, rem = length_observation(shaped[j]-shaped[i], modes[j]-modes[i],
+                base_shape_radius=shape_radius/2, pairwise_length_radius=spec["observation_radius"])
+            candidates[key] = CaptureBlock(row, np.empty((1, 0)), obs, 0., rem)
+        elif spec["kind"] == "template_points":
+            ids = np.asarray(spec["vertex_ids"])
+            axes = np.asarray(spec["axes"], dtype=float)
+            if (ids.ndim != 1 or ids.dtype.kind not in "iu" or not 0 < len(ids) <= 4096
+                    or np.any(ids < 0) or np.any(ids >= len(modes))
+                    or axes.shape != (len(ids), 3) or not np.isfinite(axes).all()
+                    or not np.allclose(np.linalg.norm(axes, axis=1), 1., rtol=0, atol=1e-8)):
+                raise ValueError("Invalid calibrated template point projections")
+            rows = np.einsum("vc,vck->vk", axes, modes[ids])
+            candidates[key] = CaptureBlock(rows, np.empty((len(ids), 0)),
+                spec["observation_radius"], 0., 0.)
         elif spec["kind"] == "signed_template_span":
             i, j = spec["vertices"]
             axis = np.asarray(spec["axis"], dtype=float)
@@ -221,12 +242,24 @@ def analytic_capture_reference(body, payload, shaped, modes, provider_observatio
         "profiled_observation_radius": bounds["profiled_observation_radius"],
         "profiled_shape_rank": bounds["spectrum"]["profiled_shape_rank"],
     }
+    blind = skeletal_surface_modes(basis, modes, parents,
+        relative_threshold=max(1e-10, 100*float(torch.finfo(body.dtype).eps)))
+    for key in ("singular_values", "weak_directions", "vertex_gain", "raw_vertex_gain",
+                "worst_direction", "worst_surface_displacement", "fixed_pose_path_gain"):
+        arrays["skeleton_weak_" + key] = blind[key]
+    metadata["skeletal_surface_observability"] = {
+        "scope": "numerical near-null subspace of pelvis-centred rest joints; fixed identical poses",
+        "rank": blind["rank"], "threshold": blind["threshold"],
+        "centered_response_gain": blind["centered_response_gain"],
+        "worst_relative_surface_vertex": blind["worst_vertex"],
+        "vertex_gain_frame": "relative to root joint; raw_vertex_gain retains translation",
+    }
     if acquisition_plan is not None:
         free = np.repeat([rr > 0, rs > 0, rt > 0], [count*3*joints, count, count*2])
         current = CaptureBlock(jac[:, :k], jac[:, k:][:, free], obs,
                                2*float(np.linalg.norm([rr, rs, rt])), remainder)
         extra, report = plan_capture_acquisition(acquisition_plan, rest, basis, parents,
-            mean_pose, modes, current, bounds["vertex_bound"], 2*rb)
+            mean_pose, modes, current, bounds["vertex_bound"], 2*rb, shaped=shaped)
         arrays.update(extra)
         metadata["acquisition"] = report
     return arrays, metadata
