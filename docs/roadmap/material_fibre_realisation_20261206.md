@@ -1123,3 +1123,109 @@ personal ROM and garment acceptance. Further computational work:
 candidate hierarchy/retained visibility only under exact support
 and old/new edit laws, direct original sparse multi-address fitting
 to avoid anchor-outer relaxation, and interval-safe numerical lowering.
+
+
+## 2026-12-09 — RTX RGB/spectral inverse and illumination-normalized capture
+
+User correction: reuse RTX RGB/spectral processing and reverse observer
+transport, not merely visibility acceleration. Actual donor dashiRTX PR #6
+head caea98a15453846c001cebe06c3b01a2791e7177: native/src/operator_chart.rs
+SpectralMaterial, pull_detector, SpectralObserver, enclosed energy and
+CIE/sRGB admission; native/src/wave_chart.rs PullIndex/PulledRow retains
+structural support and signed coefficients. Formal specialist PR #1588
+head a805e8ae2f1bf50a4ffeb2633017f8e5985083b7
+RTXTransportRepresentationExact relightDefect/bakedNotRelightable.
+These are donor algebra and data conventions, not a compiled inverse
+renderer or measured camera model. CIE human-observer rows must not be
+substituted for actual camera spectral sensitivities.
+
+Finite diffuse elastic model: rho in [0,1]^n represents reflectance in
+declared bins; calibrated illumination E includes shading, intensity,
+exposure and irradiance/pi, and calibrated detector W includes bin
+measure. Stack A_i = W diag(E_i). More general already-pulled fixed
+linear material rows can be supplied, but the caller must justify that
+the unknown enters linearly. Require lower <= A rho <= upper. Canonical
+fullbright is a separate declared linear target T rho, not a recovery of
+all spectral/BRDF coordinates. For G=[A;-A], h=[upper;-lower] and any
+lambda>=0, t^T rho <= lambda^T h + sum_j max(0,t_j-(G^T lambda)_j).
+Proof: retain residual t-G^T lambda; maximize each component on [0,1].
+Use LP to propose nonnegative dual weights, recompute the residual bound,
+and repeat with -t for lower bound. This does not require exact stationarity.
+No floating-point interval certificate or guaranteed feasibility detection;
+HiGHS failure refuses. In noiseless unconstrained linear algebra, row-span
+membership suffices for exact target recovery; spectral nulls need not
+be target nulls. Positivity can further restrict feasible fibres. One
+mixed detector row [1,1] at value 1 cannot determine target [1,0];
+extra row [1,0] measured .2 collapses its width 1 to 0.
+
+Implementation src/smii/pipelines/photometric_capture.py uses existing
+SciPy dependency, reflectance_rows, reflectance_bounds, ideal nearest-code
+sRGB8 inverse preimages (refuse endpoint codes, unknown RAW response,
+tone mapping or automatic exposure not calibrated by this), addressed_reflectance
+reuses PartUVAtlas and PinholeVisibility on each supplied posed mesh,
+identical global stencil required (geometric transport does NOT bound
+reflectance variation). Outputs target intervals, one feasible numerical
+witness, rank, material address, carrier and promotion=0. No detector
+inference, unknown illumination inversion, BRDF identification, actual
+RTX Rust invocation or automatic image matching.
+
+Complementary calibrated one-channel photometric stereo: L rows encode
+known light vectors/intensities, unshadowed diffuse model y=L g+error,
+g=rho*n. Weighted SVD ball radius sqrt(m)/sigma_min(L/error), refuse
+rank loss or origin in ball, albedo interval and angular radius
+asin(radius/||g_hat||), refuse infeasible centre. This is a normal
+observation, not a metric surface update or integrability proof.
+Separate appearance-normalized matching and retained shading geometry;
+never destroy original evidence when constructing fullbright view.
+Actual direct multi-address perspective conic inverse remains open;
+photometric normal constraints to be fused with it, not replace it.
+
+Executed isolated tests: 24 passed in 1.28 s (5 new plus 19 previous
+addressed RGB/depth tests); prior 20 acquisition tests passed in .91 s.
+50 random spectral systems (200 target rows and up to 500 additional
+feasible perturbations), 254 interior sRGB codes, metamer, infeasible,
+rank and zero-normal controls, 100 noisy normal truth bounds, addressed
+two-camera relight plus mismatched-stencil refusal. Exact local/remote
+Git blobs: implementation 77ce5ce09053398f8fe8ebd20ad9c22cfdd4c725,
+tests a90c3fbf0c1c94098205c463c8d1e9071dc809a7.
+Synthetic visualization actually run and inspected: 185 sphere samples
+under two known coloured lights, maximum target interval width
+.0085115624 (linear reflectance), max midpoint error 1.11e-16 in
+noiseless diagonal fixture; 137 all-four-light-unshadowed samples,
+max normal angular radius .844077 degrees under .001 intensity budget.
+No real skin, phone, sensor accuracy or morphology improvement claimed.
+
+Attribution: Robert J. Woodham, Photometric Method for Determining
+Surface Orientation from Multiple Images (1980), DOI 10.1117/12.7972479;
+Paul Debevec, Tim Hawkins, Chris Tchou, Haarm-Pieter Duiker,
+Westley Sarokin, Mark Sagar, Acquiring the Reflectance Field of a Human
+Face (2000), DOI 10.1145/344779.344855. Actual skin has specular and
+subsurface transport; cross-polarization, direct/indirect and calibrated
+multi-light capture can help but not imply Lambertian truth.
+Next: low-cost fixed-exposure RAW or independently calibrated linear
+camera with reference patch, known light sequence/positions and ambient
+subtraction, spatial footprint and motion checks, model-error budgets,
+fullbright match validation and actual geometry/normal fusion against
+held-out capture. Unknown/unresolved material spectra remain fibres;
+no new renderer, SLR, CI, Agda kernel, complete installed or physical
+acceptance.
+
+```plantuml
+@startuml
+skinparam monochrome true
+rectangle "Original calibrated linear camera evidence" as C
+rectangle "RTX pulled detector rows / supplied light model" as R
+rectangle "Material-addressed feasible reflectance fibre" as F
+rectangle "Canonical fullbright target intervals" as T
+rectangle "Retained shading + calibrated lights" as S
+rectangle "Photometric normal envelope" as N
+rectangle "Existing multiview geometry and held-out acceptance" as G
+C --> F
+R --> F
+F --> T
+C --> S
+S --> N
+T ..> G : correspondence candidate
+N ..> G : future normal constraint
+@enduml
+```
