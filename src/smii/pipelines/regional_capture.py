@@ -66,7 +66,8 @@ def pulled_coordinate_bounds(Q, free, D, targets, row_groups, *, max_queries, ma
 
 def solve_regional(v,f,bound_rows,free,D,ridge,smooth,face_regions,*,normal_type,
                    max_factor_entries,max_iterations,targets,max_queries,
-                   schur=False,max_block_dofs=384,max_qr_entries=5_000_000,schur_resident=None):
+                   schur=False,max_block_dofs=384,max_qr_entries=5_000_000,schur_resident=None, parent_regions=(),
+                   max_projected_entries=5_000_000, initializer_tolerance_m=None,max_local_separator_dofs=81):
     """Compile constant-width face factors; solve shared sparse system.
 
     A feasible converged least-squares candidate avoids nonlinear iteration.
@@ -124,17 +125,52 @@ def solve_regional(v,f,bound_rows,free,D,ridge,smooth,face_regions,*,normal_type
         from .regional_schur import RegionalSchur
         owner_ids={int(label):i for i,label in enumerate(np.unique(face_regions))}
         owners=np.repeat([owner_ids[next(iter(incident[int(j)]))] if len(incident[int(j)])==1 else -1 for j in free],3)
+        from .schur_refinement import nested_separator, bounded_correction, metric_residual
+        levels=[]; previous_labels=face_regions
+        for labels in parent_regions:
+            labels=np.asarray(labels)
+            if labels.shape!=face_regions.shape or labels.dtype.kind not in 'iu' or np.any(labels<0):
+                raise ValueError('invalid parent material regions')
+            # A fine region must have exactly one parent.
+            parent_of={}
+            for child,parent in zip(previous_labels,labels):
+                if parent_of.setdefault(int(child),int(parent))!=int(parent):
+                    raise ValueError('parent material regions are not nested')
+            incident_parent={int(j):set() for j in free}
+            for face,reg in zip(f,labels):
+                for j in face:
+                    if int(j) in incident_parent: incident_parent[int(j)].add(int(reg))
+            ids={int(label):i for i,label in enumerate(np.unique(labels))}
+            levels.append(np.repeat([ids[next(iter(incident_parent[int(j)]))] if len(incident_parent[int(j)])==1 else -1 for j in free],3))
+            previous_labels=labels
+        def solve(factor,rhs,initial,previous=None):
+            if initial is not None and initializer_tolerance_m is not None:
+                state=bounded_correction(factor,rhs,initial,scale,D,ridge,initializer_tolerance_m,
+                    max_active=max_local_separator_dofs,max_iterations=max_iterations,max_projected_entries=max_projected_entries)
+                if state is not None: return state
+            if levels:
+                return nested_separator(factor,rhs,levels,initial=initial,max_iterations=max_iterations,
+                    max_block_dofs=max_block_dofs,max_qr_entries=max_qr_entries,max_projected_entries=max_projected_entries,previous=previous)
+            return factor.solve_separator(rhs,max_iterations=max_iterations,initial_separator=initial)
+        custom=solve if levels or initializer_tolerance_m is not None else None
         warm=False
         if schur_resident is None:
             factor=RegionalSchur(scaled,owners,max_block_dofs=max_block_dofs,max_qr_entries=max_qr_entries)
-            state=factor.solve_separator(rhs,max_iterations=max_iterations)
+            state=solve(factor,rhs,None)
         else:
             from .addressed_capture import carrier_id
             key=(carrier_id(v,f),D,tuple(map(int,free)))
             pending,warm=schur_resident.stage(key,scaled,owners,rhs,scale,
-                max_block_dofs=max_block_dofs,max_qr_entries=max_qr_entries,max_iterations=max_iterations)
+                max_block_dofs=max_block_dofs,max_qr_entries=max_qr_entries,max_iterations=max_iterations,solve=custom)
             _,factor,state,_=pending
-        x,stationarity=state.full_readback(); x=x/scale
+        refinement=getattr(state,'refinement',None)
+        if refinement is not None and refinement['mode']=='bounded':
+            x=state.read(np.arange(k)); bnd,_=metric_residual(state,scale,D,ridge)
+            if not np.isfinite(bnd) or bnd>initializer_tolerance_m:
+                raise ValueError('bounded initializer residual unresolved')
+            stationarity=None
+        else: x,stationarity=state.full_readback()
+        x=x/scale
         linear_iterations=state.iterations; linear_route='regional_schur_qr'
         denom=D*ridge
         error_bound=float(np.linalg.norm(A.T@(A@x-rhs))/denom) if denom>0 and np.isfinite(denom) else np.inf
@@ -142,7 +178,8 @@ def solve_regional(v,f,bound_rows,free,D,ridge,smooth,face_regions,*,normal_type
                     'qr_entries':factor.qr_entries,'relative_stationarity':stationarity,
                     'reopened_blocks':state.reopened_blocks,'reused_blocks':factor.reused_blocks,
                     'refactored_blocks':factor.refactored_blocks,'warm_separator':warm,
-                    'initializer_error_bound_m':error_bound if np.isfinite(error_bound) else None}
+                    'initializer_error_bound_m':error_bound if np.isfinite(error_bound) else None,
+                    'refinement':refinement}
     else:
         start=lsqr(scaled,rhs,atol=1e-13,btol=1e-13,iter_lim=max_iterations)
         if start[1] not in (0,1,2,4,5): raise ValueError('regional initialization unresolved')
