@@ -76,3 +76,16 @@ def test_schur_initialization_does_not_drop_active_normal_or_holdout():
     assert out['regional']['route']=='sparse_trust_constr' and out['regional']['schur'] is not None
     assert .0099<out['training'][0]['normal_error_rad'][0]<=.01
     with pytest.raises(ValueError,match='normal cone'): fit(v,f,atlas,a,[nb,b[1]],face_regions=[0,1],regional_schur=True)
+
+
+def test_larger_connected_capture():
+    v,f,atlas,truth,a,b,_=grid_fixture(18)
+    labels=np.repeat([i//3+6*(j//3) for j in range(17) for i in range(17)],2)
+    policy=dict(face_regions=labels,max_checks=6_000_000,max_iterations=5000)
+    base=fit(v,f,atlas,a,b,**policy); out=fit(v,f,atlas,a,b,regional_schur=True,**policy)
+    info=out['regional']['schur']
+    assert out['free_dofs']==972 and info['separator_dofs']==465 and info['interior_blocks']==36
+    np.testing.assert_allclose(out['vertices_m'],base['vertices_m'],atol=1e-8)
+    assert out['regional']['linear_iterations']<base['regional']['linear_iterations']
+    assert max(max(x['pixel_error_px']) for x in out['holdout'])<.1
+    assert out['promotion']==0
