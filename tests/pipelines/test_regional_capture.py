@@ -87,3 +87,24 @@ def test_regional_original_holdout_and_policy():
     v,f,atlas,truth,n,a,b,na,nb=normal_fixture()
     with pytest.raises(ValueError,match='normal cone'): fit(v,f,atlas,a,[nb,b[1]],face_regions=[0,1])
     with pytest.raises(ValueError,match='regional capture policy'): fit(v,f,atlas,a,b,face_regions=[0])
+
+
+def test_sparse_constraint_derivatives(monkeypatch):
+    import smii.pipelines.regional_capture as rc
+    original=rc.minimize
+    rng=np.random.default_rng(19)
+    def checked(fun,x,**kwargs):
+        c=kwargs['constraints'][0]
+        p=x+rng.normal(0,.01,len(x)); d=rng.normal(size=len(x)); d/=np.linalg.norm(d)
+        lam=rng.normal(size=len(c.fun(p))); step=1e-6
+        J=c.jac(p); H=c.hess(p,lam)
+        assert sparse.issparse(J) and sparse.issparse(H)
+        np.testing.assert_allclose(J@d,(c.fun(p+step*d)-c.fun(p-step*d))/(2*step),rtol=1e-5,atol=2e-7)
+        np.testing.assert_allclose(H@d,(c.jac(p+step*d).T@lam-c.jac(p-step*d).T@lam)/(2*step),rtol=1e-5,atol=2e-6)
+        np.testing.assert_allclose(H.toarray(),H.T.toarray(),atol=1e-9)
+        return original(fun,x,**kwargs)
+    monkeypatch.setattr(rc,'minimize',checked)
+    v,f,atlas,truth,n,a,b,na,nb=normal_fixture()
+    aa=replace(na,angular_radius_rad=np.array([.01])); bb=replace(nb,angular_radius_rad=np.array([.01]))
+    out=fit(v,f,atlas,[aa,a[1]],[bb,b[1]],face_regions=[0,1],ridge_weight=1e5)
+    assert out['regional']['route']=='sparse_trust_constr'
