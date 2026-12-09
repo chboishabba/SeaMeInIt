@@ -24,7 +24,10 @@ def triangulate_point(views, pixels, errors, depth_bounds, *, max_radius_m, rank
     Views are validated PinholeVisibility instances. Every admissible point
     obeys its supplied camera-z interval and pixel L2 error. No probabilistic
     or interval-arithmetic guarantee; camera/correspondence error must be paid
-    by the caller's observation bounds. Refuse if the LS centre is infeasible.
+    by the caller's observation bounds. Optional offsets and radii describe
+    observed point = anchor + reference offset + residual ball. A transported
+    centre need only satisfy its outer numerator/depth envelope; the original
+    pixel residual is then None. Refuse centres outside the relevant envelope.
     """
     views=tuple(views)
     p,e,d=(np.asarray(a,dtype=float) for a in (pixels,errors,depth_bounds))
@@ -121,6 +124,7 @@ def fit_uv_rgb_scan(reference_vertices, faces, atlas, training, holdout, *,
     """
     train,test=tuple(training),tuple(holdout); groups=train+test
     if (not train or not test or type(max_checks) is not int or max_checks<1
+            or type(inspect_swept_visibility) is not bool
             or len(reference_vertices)!=atlas.vertex_count or not np.array_equal(faces,atlas.faces)):
         raise ValueError('invalid RGB fit carrier or policy')
     D=fit_policy.get('max_displacement_m')
@@ -157,8 +161,8 @@ def fit_uv_rgb_scan(reference_vertices, faces, atlas, training, holdout, *,
                 a=atlas.resolve(int(view.parts[i]),view.uv[i],max_checks=max_checks)
                 vis.reopen(a,view.pixels[i],pixel_tolerance=view.reference_pixel_tolerance,max_checks=max_checks)
                 resolved.append(a)
-            # Exact equality of normalized floating stencils is intentional:
-            # even a small UV discrepancy is not free metric information.
+            # Exact equality remains default. Opt-in transport below charges
+            # every nonzero material stencil difference.
             first=_stencil(atlas.faces[resolved[0].face_id],resolved[0].barycentric)
             if max_transport_m is None and any(not _same(first,_stencil(atlas.faces[a.face_id],a.barycentric),0.) for a in resolved[1:]):
                 raise ValueError('RGB views do not share an identical material stencil')
@@ -189,5 +193,8 @@ def fit_uv_rgb_scan(reference_vertices, faces, atlas, training, holdout, *,
                 vis.reopen(a,v.pixels[i],pixel_tolerance=v.pixel_error_px[i],max_checks=max_checks)
     result.update(atlas_carrier_id=atlas.carrier_id,atlas_sha256=getattr(atlas,'atlas_sha256',None),
                   triangulation=bound_records,group_ids=ids,capture_ids=captures,visibility_checks=cost,
+                  material_transport_cap_m=max_transport_m,
+                  swept_visibility_scope=('other-face candidate filter; no uniform visibility authorization'
+                                          if inspect_swept_visibility else None),
                   claim='conditional addressed RGB scan candidate; unobserved geometry remains prior; no authorization')
     return result
