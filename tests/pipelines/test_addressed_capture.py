@@ -102,3 +102,23 @@ def test_fitted_visibility_rejects_new_occluder():
     b=capture('holdout',[[.2,.2],[.5,.2],[.2,.5]])
     with pytest.raises(ValueError,match='occluded'):
         fit_uv_depth_scan(v,f,atlas,[a],[b],max_checks_per_capture=1000,provenance='synthetic moving occluder',max_displacement_m=1.,min_stretch=.9,max_stretch=1.1,ridge_weight=.0001,smooth_weight=0.)
+
+
+def test_densepose_mat_loader_seam_duplicates_and_missing_face(tmp_path):
+    import hashlib
+    from scipy.io import savemat
+    from smii.pipelines.addressed_capture import load_densepose_atlas
+    v,f,h,c,cam=fixture(); path=tmp_path/'UV_Processed.mat'
+    table=dict(All_Faces=[[1,2,3],[4,5,6]],All_FaceIndices=[[1,1]],All_vertices=[[1,2,3,2,4,3]],
+        All_U_norm=[[0,1,0,1,1,0]],All_V_norm=[[0,0,1,0,1,1]])
+    savemat(path,table); digest=hashlib.sha256(path.read_bytes()).hexdigest()
+    atlas=load_densepose_atlas(path,v,f,expected_carrier_id=h,expected_atlas_sha256=digest)
+    assert atlas.atlas_sha256==digest and len(atlas.unmapped_face_ids)==0
+    np.testing.assert_allclose(atlas.resolve(1,[.5,.5]).barycentric,[0,.5,.5])
+    with pytest.raises(ValueError,match='hash'): load_densepose_atlas(path,v,f,expected_carrier_id=h,expected_atlas_sha256='bad')
+    other=np.array([[0,1,2],[0,3,2]])
+    with pytest.raises(ValueError,match='absent'): load_densepose_atlas(path,v,other,expected_carrier_id=carrier_id(v,other),expected_atlas_sha256=digest)
+    table['All_Faces']=[[1,2,3]]; table['All_FaceIndices']=[[1]]
+    savemat(path,table); digest=hashlib.sha256(path.read_bytes()).hexdigest()
+    atlas=load_densepose_atlas(path,v,f,expected_carrier_id=h,expected_atlas_sha256=digest)
+    assert atlas.unmapped_face_ids.tolist()==[1]
