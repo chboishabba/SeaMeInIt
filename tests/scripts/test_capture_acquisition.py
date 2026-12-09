@@ -40,3 +40,28 @@ def test_signed_span_and_prior_envelope():
     arrays,report=plan_capture_acquisition(plan,*args)
     assert report['selected'] is None
     assert arrays['acquisition_baseline'][0]==pytest.approx(.01)
+
+
+def test_surface_candidates_and_address_validation():
+    plan,args=fixture()
+    # Small declared shape domain; the surface point is sensitive to depth.
+    rest,modes,parents,mean_pose,_,_,_,_=args
+    rest=np.array([[0.,0.,0.],[0.,0.,1.]])
+    _,j,rem,_=skeleton_capture(rest,modes,parents,mean_pose[None],[1.],[[0.,0.]],[1],[[1.]],shape_radius=.1,rotation_radius=0.,scale_radius=0.)
+    current=CaptureBlock(j[:,:2],np.empty((2,0)),.001,0.,rem)
+    args=(rest,modes,parents,mean_pose,modes,current,np.array([0.,.2]),.2)
+    plan['tolerances']=[.02]
+    plan['candidates']={
+        'depth_point':dict(kind='template_points',vertex_ids=[1],axes=[[0.,0.,1.]],observation_radius=.001),
+        'distance':dict(kind='template_distance',vertices=[0,1],observation_radius=.001),
+    }
+    shaped=rest
+    arrays,report=plan_capture_acquisition(plan,*args,shaped=shaped)
+    assert report['selected']=='depth_point'
+    assert report['candidate_worst_ratios']['distance']<1.
+    assert report['candidate_worst_ratios']['depth_point']<report['candidate_worst_ratios']['distance']
+    with pytest.raises(ValueError,match='distance addresses'):
+        plan_capture_acquisition(plan,*args)
+    plan['candidates']['depth_point']['axes']=[[0.,0.,2.]]
+    with pytest.raises(ValueError,match='point projections'):
+        plan_capture_acquisition(plan,*args,shaped=shaped)
