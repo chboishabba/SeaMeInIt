@@ -31,7 +31,8 @@ def skeletal_surface_modes(joint_modes, surface_modes, parents, *, relative_thre
     rank = int(np.count_nonzero(s > relative_threshold*scale))
     v = vt[rank:].T
     dim = v.shape[1]
-    hidden = q@v
+    relative = q-a[0]
+    hidden = relative@v
     if dim:
         u, g, vh = np.linalg.svd(hidden, full_matrices=False)
         gain = g[:,0]
@@ -51,7 +52,9 @@ def skeletal_surface_modes(joint_modes, surface_modes, parents, *, relative_thre
     return {'singular_values':s, 'rank':rank, 'weak_directions':v,
             'centered_response_gain':residual, 'vertex_gain':gain,
             'worst_vertex':worst_vertex, 'worst_direction':direction,
-            'worst_surface_displacement':q@direction,
+            'worst_surface_displacement':relative@direction,
+            'raw_vertex_gain': (np.linalg.svd(q@v, compute_uv=False)[:,0]
+                                if dim else np.zeros(len(q))),
             'fixed_pose_path_gain':path, 'threshold':relative_threshold*scale}
 
 
