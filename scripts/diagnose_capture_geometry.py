@@ -234,7 +234,7 @@ def plan_capture_acquisition(plan, rest, basis, parents, mean_pose, modes,
         "acquisition_candidate_bounds": (np.stack(list(options.values())) if options
                                          else np.empty((0, len(targets)))),
     }, {
-        "scope": "hypothetical ideal observations; not acquired or provider-certified",
+        "scope": "fixed-frame conditional evidence; candidates hypothetical; no provider or body certification",
         "candidate_ids": list(options),
         "baseline_worst_ratio": before,
         "candidate_worst_ratios": worst,
