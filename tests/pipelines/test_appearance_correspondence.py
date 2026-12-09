@@ -45,6 +45,9 @@ def test_ambiguity_incomplete_and_work_refusal():
     lo,hi=np.zeros((1,3)),np.ones((1,3)); px=project(points[[0]],c)
     out=match(v,f,atlas,broad,c,px,lo,hi,displacement_m=.4)
     assert out['status']==('ambiguous',) and out['view'] is None
+    a,b=canonical(rho[0],[.8,.2,.9])
+    resolved=match(v,f,atlas,roster,c,px,a[None],b[None],displacement_m=.4)
+    assert resolved['status']==('unique_conditional',) and resolved['accepted_candidate_ids'].tolist()==[0]
     out=match(v,f,atlas,broad,c,px,lo,hi)
     assert out['status']==('unique_conditional',) and out['accepted_candidate_ids'].tolist()==[0]
     out=match(v,f,atlas,roster,c,px,lo,hi,complete_roster=False)
