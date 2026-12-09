@@ -129,6 +129,8 @@ def fit_direct_capture(reference_vertices, faces, atlas, training, holdout, *,
     E,F=np.asarray(E).reshape(nm,3,k),np.asarray(F).reshape(nm,3,k)
     e0,f0,N=np.asarray(e0).reshape(nm,3),np.asarray(f0).reshape(nm,3),np.asarray(N).reshape(nm,3)
     theta,area=map(np.asarray,(theta,area)); sin2=np.sin(theta)**2
+    if np.any(sin2<=0):
+        raise ValueError('normal cone angle underflow')
     # Linear normal centre residuals use the original two triangle edges.
     # Normalize by reference edge length + maximum change, not an inferred normal.
     se=np.sin(theta)*(np.linalg.norm(e0,axis=1)+2*D); sf=np.sin(theta)*(np.linalg.norm(f0,axis=1)+2*D)
@@ -162,18 +164,21 @@ def fit_direct_capture(reference_vertices, faces, atlas, training, holdout, *,
         value=res@res+D*D*(ridge_weight*(x@x)+smooth_weight*np.sum(diff*diff))
         g=2*(Q.T@res+D*D*(ridge_weight*x+smooth_weight*grad[:-1].ravel()))
         return value,g
+    # Small conservative interior guard avoids accepting numerical boundary
+    # overshoots; it may refuse a boundary-only feasible domain.
+    guard=1-1e-8
     def constraints(x, jac=False):
         p=P@x+p0; z=Z@x+z0; u=x.reshape(-1,3)
         ee=E@x+e0; ff=F@x+f0; c=np.cross(ee,ff)/area[:,None]
         dot=np.einsum('ni,ni->n',N,c); cross=np.cross(c,N)
         if not jac:
-            return np.r_[z*z-np.sum(p*p,axis=1),z-zlo,zhi-z,1-np.sum(u*u,axis=1),
-                         dot,sin2*np.sum(c*c,axis=1)-np.sum(cross*cross,axis=1)]
+            return np.r_[guard*z*z-np.sum(p*p,axis=1),z-zlo,zhi-z,guard-np.sum(u*u,axis=1),
+                         dot,guard*np.sum(c*c,axis=1)-np.sum(cross*cross,axis=1)/sin2]
         dc=(np.cross(E.transpose(0,2,1),ff[:,None,:])+np.cross(ee[:,None,:],F.transpose(0,2,1)))/area[:,None,None]
         d_dot=np.einsum('nki,ni->nk',dc,N); d_cross=np.cross(dc,N[:,None,:])
         Jball=np.zeros((len(free),k)); Jball[np.arange(len(free))[:,None],3*np.arange(len(free))[:,None]+np.arange(3)]=-2*u
-        return np.vstack((2*z[:,None]*Z-2*np.einsum('ni,nik->nk',p,P),Z,-Z,Jball,d_dot,
-                          2*sin2[:,None]*np.einsum('ni,nki->nk',c,dc)-2*np.einsum('ni,nki->nk',cross,d_cross)))
+        return np.vstack((2*guard*z[:,None]*Z-2*np.einsum('ni,nik->nk',p,P),Z,-Z,Jball,d_dot,
+                          2*guard*np.einsum('ni,nki->nk',c,dc)-2*np.einsum('ni,nki->nk',cross,d_cross)/sin2[:,None]))
     sol=minimize(objective,start,jac=True,method='SLSQP',
                  constraints=[{'type':'ineq','fun':constraints,'jac':lambda x:constraints(x,True)}],
                  options={'maxiter':max_iterations,'ftol':1e-11})
