@@ -163,7 +163,7 @@ class SchurCaptureResident:
         self.generation = 0
 
     def stage(self, key, A, owners, rhs, scale, *, max_block_dofs,
-              max_qr_entries, max_iterations):
+              max_qr_entries, max_iterations, solve=None):
         scale = np.asarray(scale, dtype=float)
         if scale.shape != (A.shape[1],) or not np.isfinite(scale).all() or np.any(scale <= 0):
             raise ValueError('invalid regional Schur resident scale')
@@ -178,6 +178,8 @@ class SchurCaptureResident:
         factor = RegionalSchur(A, owners, max_block_dofs=max_block_dofs,
                                max_qr_entries=max_qr_entries, previous=previous)
         if (previous is not None and np.array_equal(scale, old_scale)
+                and solve is None
+                and not hasattr(old_state, "refinement")
                 and np.array_equal(rhs, old_state.rhs)
                 and factor.A.shape == previous.A.shape
                 and np.array_equal(factor.A.indptr, previous.A.indptr)
@@ -186,6 +188,8 @@ class SchurCaptureResident:
             # No new separator iteration for exactly unchanged equations.
             # A new state keeps the old cache and publication isolated.
             state = _SchurState(factor, old_state.rhs, old_state.separator, 0)
+        elif solve is not None:
+            state = solve(factor, rhs, initial, old_state if previous is not None else None)
         else:
             state = factor.solve_separator(rhs, max_iterations=max_iterations,
                                            initial_separator=initial)
