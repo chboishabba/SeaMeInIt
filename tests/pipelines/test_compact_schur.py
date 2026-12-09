@@ -122,7 +122,7 @@ def test_panel_compression_preserves_constant_and_rank_deficiency():
 @pytest.mark.parametrize('side',[12,18,24])
 def test_panel_compressed_capture_operator(side):
     A,b,owners,levels,scale=grid_operator(side); F=RegionalSchur(A,owners,**OPTS)
-    # Compare against the original uncondensed sparse solver, not just the same reduction.
+    # Compare against the previous one-level matrix-free separator solver.
     base=F.solve_separator(b,max_iterations=5000).full_readback()[0]
     state=nested_separator(F,b,levels,compact_rows=True,compress_panels=True,**SOLVE)
     x,_=state.full_readback()
@@ -135,3 +135,13 @@ def test_panel_compressed_capture_operator(side):
     cold=G.solve_separator(c,max_iterations=5000).full_readback()[0]
     np.testing.assert_allclose(warm.full_readback()[0]/newscale,cold/newscale,atol=1e-8)
     assert warm.refinement['reused_by_level'][0]>0 and warm.refinement['reused_by_level'][1]>0
+
+
+def test_larger_operator_budget_boundary():
+    A,b,owners,levels,_=grid_operator(24); F=RegionalSchur(A,owners,**OPTS)
+    for compact in (False,True):
+        with pytest.raises(ValueError,match='QR budget'):
+            nested_separator(F,b,levels,compact_rows=compact,**SOLVE)
+    state=nested_separator(F,b,levels,compact_rows=True,compress_panels=True,**SOLVE)
+    state.full_readback()
+    assert state.refinement['total_qr_entries']<OPTS['max_qr_entries']
