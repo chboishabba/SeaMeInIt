@@ -1,0 +1,72 @@
+"""Material-stencil transport and RTX-style swept visibility broad phase.
+
+Real-arithmetic bounds implemented in float64, not interval certificates.
+"""
+import numpy as np
+from .addressed_capture import _stencil
+
+
+def stencil_transport(vertices, faces, anchor, observed, *, displacement_m):
+    """p_observed = p_anchor + reference_offset + residual, ||residual||<=radius.
+
+    Both stencils act on one ordered carrier with every vertex displacement
+    bounded by displacement_m in Euclidean norm. No correspondence inferred.
+    """
+    v,f=np.asarray(vertices,dtype=float),np.asarray(faces)
+    if not np.isfinite(displacement_m) or displacement_m<0:
+        raise ValueError('invalid displacement domain')
+    st=[]
+    for a in (anchor,observed):
+        w=np.asarray(a.barycentric,dtype=float)
+        if (not 0<=a.face_id<len(f) or w.shape!=(3,) or not np.isfinite(w).all()
+                or np.any(w<0) or not np.isclose(w.sum(),1.,rtol=0,atol=1e-12)):
+            raise ValueError('invalid material stencil')
+        st.append(_stencil(f[a.face_id],w))
+    ids=sorted(st[0].keys()|st[1].keys())
+    diff=np.array([st[1].get(i,0.)-st[0].get(i,0.) for i in ids])
+    offset=diff@v[ids]
+    radius=float(displacement_m*np.abs(diff).sum())
+    if not np.isfinite(offset).all() or not np.isfinite(radius):
+        raise ValueError('nonfinite stencil transport')
+    return offset,radius
+
+
+def swept_other_faces(vis,address,*,displacement_m,slack=1e-10):
+    """Potential other-face occluders over a per-vertex displacement ball.
+
+    Adapt RTX positive-depth projected-box cone rejection and depth order.
+    The target triangle itself is NOT certified nondegenerate/non-grazing.
+    Empty candidate set means only other-face exclusion, not full visibility.
+    Retain near-plane crossing, touching and all unresolved faces.
+    """
+    D=float(displacement_m); w=np.asarray(address.barycentric,dtype=float)
+    if (not np.isfinite([D,slack]).all() or D<0 or slack<=0
+            or not 0<=address.face_id<len(vis.faces) or w.shape!=(3,)
+            or not np.isfinite(w).all() or np.any(w<0)
+            or not np.isclose(w.sum(),1.,rtol=0,atol=1e-12)):
+        raise ValueError('invalid swept visibility domain')
+    # Per camera coordinate perturbation is bounded by row norm times D.
+    delta=D*np.linalg.norm(vis.R,axis=1)
+    t=w@vis.cam[vis.faces[address.face_id]]
+    lo,hi=t-delta,t+delta
+    if lo[2]<=slack:
+        raise ValueError('target swept depth reaches near plane')
+    corners=np.array([lo[:2]/lo[2],lo[:2]/hi[2],hi[:2]/lo[2],hi[:2]/hi[2]])
+    u,v=corners.min(0),corners.max(0)
+    tri=vis.cam[vis.faces]
+    l,h=tri.min(1)-delta,tri.max(1)+delta
+    # Only intersections at positive depth, no farther than target.
+    keep=(h[:,2]>=-slack)&(l[:,2]<=hi[2]+slack)
+    positive=l[:,2]>slack
+    for axis in range(2):
+        lower=np.minimum(u[axis]*l[:,2],u[axis]*h[:,2])
+        upper=np.maximum(v[axis]*l[:,2],v[axis]*h[:,2])
+        # Relative roundoff guard is heuristic, not directed rounding.
+        pad=slack*(1+np.maximum.reduce([np.abs(lower),np.abs(upper),np.abs(l[:,axis]),np.abs(h[:,axis])]))
+        if not np.isfinite([lower,upper,pad]).all():
+            raise ValueError('nonfinite swept visibility cone')
+        keep &= ~positive | ((h[:,axis]>=lower-pad)&(l[:,axis]<=upper+pad))
+    keep[address.face_id]=False
+    if not np.isfinite([*u,*v,*lo,*hi]).all() or not np.isfinite(l).all() or not np.isfinite(h).all():
+        raise ValueError('nonfinite swept visibility envelope')
+    return np.flatnonzero(keep)
