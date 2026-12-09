@@ -98,3 +98,22 @@ def test_near_plane_retention_and_target_refusal():
     f=np.array([[0,1,2],[3,4,5]]); vis=PinholeVisibility(v,f,camera(0)); a=Address(0,np.array([.5,.25,.25]))
     assert 1 in swept_other_faces(vis,a,displacement_m=.1)
     with pytest.raises(ValueError,match='near plane'): swept_other_faces(vis,a,displacement_m=2.)
+
+
+def test_uniform_clearance_plane_and_frame_gate():
+    from smii.pipelines.capture_transport import swept_visibility_status
+    v=np.array([[-.3,-.3,2.],[.3,-.3,2.],[0.,.3,2.]])
+    f=np.array([[0,1,2]]); a=Address(0,np.array([1/3]*3)); c=camera(0)
+    vis=PinholeVisibility(v,f,c)
+    out=swept_visibility_status(vis,a,displacement_m=.01)
+    assert out['conditional_clear'] and out['plane_volume_margin_m3']>0
+    rng=np.random.default_rng(76)
+    for _ in range(100):
+        delta=rng.normal(size=v.shape); delta*=.01/np.linalg.norm(delta,axis=1,keepdims=True)
+        x=v+delta; point=a.barycentric@x[f[0]]; px=project(point,c)
+        PinholeVisibility(x,f,c).reopen(a,px,pixel_tolerance=1e-8)
+        assert np.all(px>=out['screen_bounds_px'][0]) and np.all(px<=out['screen_bounds_px'][1])
+    # The large domain permits degenerate/grazing triangles: no clearance.
+    assert not swept_visibility_status(vis,a,displacement_m=.4)['conditional_clear']
+    v[:,0]+=1.1; vis=PinholeVisibility(v,f,c)
+    assert not swept_visibility_status(vis,a,displacement_m=.01)['conditional_clear']
