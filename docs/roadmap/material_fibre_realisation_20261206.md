@@ -355,3 +355,72 @@ outstanding body, real ROM, physical fabric and manufacturing gates.
 ## 2026-12-07 whole-garment weld
 
 See [whole-garment phase, executable controls and remaining exact obligations](whole_garment_weld_20261207.md). The three-result product contract remains controlling. The new bounded cut route and per-face textile/material evaluator are diagnostic, not production promotion. Preserve main's rejected-body evidence.
+
+
+## 2026-12-09 — consumer-local capture uncertainty with omitted response
+
+Extends the existing nuisance profiler and `scripts/diagnose_capture_geometry.py`.
+No new body provider, registration policy, or automatic body authorization.
+The original image-gradient RCA and owner's posterior skull rejection remain
+controlling. The actual source shape modes are linear in the neutral template
+betas; no equivalent claim is made for the posed/skinned mesh.
+
+For a pair of admissible candidates let the difference in weighted observation
+coordinates be y = J b + N c + e, where b is the shape difference, c is the
+nuisance difference and e is the difference-linearization remainder. Let P
+be the orthogonal projector away from retained nuisance left singular
+vectors. Then ||PJ b|| <= ||y|| + ||PN|| ||c|| + ||e||. For the SVD of PJ,
+split b into retained and unresolved right singular directions. At each
+vertex with actual template mode matrix Q, use the smaller of:
+- ||Q|| times the shape radius;
+- ||Q V_r S_r^-1|| times the projected observation budget plus
+  ||Q V_u|| times the shape radius.
+
+The omitted nuisance operator norm is the first discarded nuisance singular
+value in exact arithmetic. Rank is relative to the original shape response.
+The bound is numerical, not interval-certified. All four radii must be
+supplied in their declared pairwise coordinates. Neither the observation
+remainder nor the radius of the admissible parameter domain is estimated by
+this feature. The output may not override human or anatomical acceptance.
+No claim is made that a side view necessarily constrains every real body mode.
+
+```plantuml
+@startuml
+skinparam monochrome true
+rectangle "Personal body / actual template modes Q" as B
+rectangle "Capture observations / weighted J and N" as C
+rectangle "Profile retained nuisance" as P
+rectangle "Per-vertex conditional displacement envelope" as E
+rectangle "Independent body acceptance" as A
+C --> P
+P --> E : residual + omitted response + remainder
+B --> E : shape radius and Q
+E ..> A : evidence only
+@enduml
+```
+
+Run the existing capture diagnostic with `--profile --pairwise-radii OBS
+SHAPE NUISANCE REMAINDER` and the existing asset/parameter options. All four
+values are explicit pairwise Euclidean radii (weighted observation units,
+beta coordinates, nuisance coordinates, observation remainder units). NPZ
+adds per-vertex bound, resolved/unresolved gains and unconditional bound.
+Metadata records the supplied policy. Omit the option to retain the prior
+gain-only diagnostic. See [three-result contract](three_result_product_contract.md)
+and DASHI's existing SeaMeInItDifferentialTransportExact owner, now extended
+with a finite weak-nuisance cancellation witness and monotone budget lemma.
+
+Local numerical harness: six tests passed, including 200 seeded rectangular
+systems (1,400 vertex comparisons), hidden depth/independent view, omitted
+nuisance and remainder, and invalid radii. Harness uses the new function and
+the reproduced existing profiler, not a complete installed package.
+Controlled example: hidden displacement bound 2 becomes .05 with an
+independent observation; omitted nuisance .001 x 100 and remainder .02
+give .12 even when observation difference is zero. These are illustrative
+units, not Afflec results. No licensed asset, full-suite, Agda kernel,
+Ruff or physical validation executed. No CI or binary committed.
+
+Next: acquire calibrated view/noise and parameter-domain evidence, derive
+a valid nonlinear observation remainder over the admitted domain, run the
+actual asset diagnostic, and retain the owner's independent morphology gate.
+Privacy: keep raw images, model assets, and subject-specific uncertainty
+outputs local; commit only reproducible source and synthetic controls.
