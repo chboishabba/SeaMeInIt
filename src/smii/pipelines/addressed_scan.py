@@ -134,6 +134,9 @@ def fit_uv_depth_scan(reference_vertices, faces, atlas, training, holdout, *,
             or type(max_checks_per_capture) is not int or max_checks_per_capture < 1):
         raise ValueError("unique independent capture identities and explicit budget required")
     def bind(c):
+        # Charge both reference and fitted full-mesh checks, plus UV lookup.
+        if len(c.parts)*(2*len(faces)+max(len(g[0]) for g in atlas.groups.values())) > max_checks_per_capture:
+            raise ValueError("capture check budget exceeded across both visibility passes")
         vis = PinholeVisibility(reference_vertices, faces, c.camera)
         return ScanObservation(**bind_depth_capture(
             atlas, vis, c.capture_id, c.parts, c.uv, c.pixels,
@@ -153,6 +156,8 @@ def fit_uv_depth_scan(reference_vertices, faces, atlas, training, holdout, *,
         reopened.append({"capture_id": capture.capture_id, "count": len(residuals),
                          "max_fitted_reprojection_error_px": max(residuals)})
     result["atlas_carrier_id"] = atlas.carrier_id
+    result["atlas_sha256"] = getattr(atlas, "atlas_sha256", None)
+    result["atlas_unmapped_face_ids"] = getattr(atlas, "unmapped_face_ids", None)
     result["fitted_visibility"] = reopened
     result["claim"] = ("addressed UV-depth scan candidate with reference and fitted mesh "
                        "visibility checks; unobserved geometry remains prior; no authorization")
