@@ -1376,3 +1376,169 @@ appearance variation and correspondence bounds, actual calibrated RAW
 and light protocol including model-discrepancy validation, real atlas
 cross-carrier and independent actual morphology. Personal ROM and
 manufacturing remain independent gates. No new SLR or CI changes.
+
+
+## 2026-12-09 — shared regional sparse inverse and canonical appearance matching
+
+Recovered DASHI Geometry/SeaMeInItSeparatorGlueExact.Glue.Reopen, shared
+trace and global readback, and Analysis/BlockSchurStructure. Existing
+thermal/garment Schur socket is not itself a capture solver. Reuse
+dashiRTX PR #6 caea98a1 PullIndex/PulledRow and retained source residual,
+and the original direct_capture, photometric_capture, material atlas
+and visibility owners. No new renderer, SLR or CI.
+
+[Regional capture](../../src/smii/pipelines/regional_capture.py) extends
+fit_direct_capture via face_regions (nonnegative integer label for each
+original ordered face); absence preserves original dense local solver.
+Each face observation has at most 9 scalar vertex DOFs. Compile the
+original depth-cleared perspective residual/depth constraints and the
+original two photometric tangent rows/normal cone into constant-width
+local factors. Scatter each into a single shared global displacement
+vector by original material vertex IDs; no copied separator state,
+averaging or seam repair. Each original observation occurs once. Ridge
+and unique actual edge differences are sparse factors, not duplicated
+per region. All existing binding, support, separate holdout, original
+camera, oriented-normal, visibility, displacement, stretch and
+orientation checks remain on the complete supplied geometry. The regional
+solver receives training only. Region labels are supplied, not optimized.
+This is global sparse factor assembly/solve plus regional uncertainty
+queries; not Schur elimination, multigrid, independent local solve or
+incremental RTX edit cache. No measured whole-body execution.
+
+Use column-scaled LSQR on the augmented sparse residual+regularization
+system; if the converged candidate meets guarded cones, avoid nonlinear
+iteration. Otherwise use scipy trust-constr with sparse analytic
+constraint Jacobians and Hessians assembled from the same face factors.
+For c=e cross f / reference_area, c_j=(E_j cross f+e cross F_j)/area,
+c_jk=(E_j cross F_k+E_k cross F_j)/area. The squared normal cone is
+c^T T c >=0, T=guard I-(I-n n^T)/sin(theta)^2, with orientation dot
+n c >=0. Its Hessian is 2 J_c^T T J_c+2 sum_i (T c)_i Hessian(c_i).
+Sparse augmented-system factorization; singular-Jacobian warning
+refuses instead of accepting dense SVD fallback. Finite explicit
+max_factor_entries estimates local factor sizes, not actual byte/RSS
+or factorization-fill bounds. max_iterations caps LSQR and optimizer
+iterations separately. LSQR or nonlinear failure refuses, not proof
+of infeasibility; no general convergence/global optimum claim.
+
+Regional uncertainty replaces dense whole-body SVD with selected
+consumer adjoint proposals. Each normalized scalar measurement row
+differs by at most 2 between admissible scaled states; each vertex
+displacement block differs by Euclidean norm at most 2. For requested
+coordinate t and any subset B of observation rows, take ANY w and
+r=t-B^T w. Then
+|t^T(u-u')| <= 2||w||_1+2 sum_v ||r_v||_2.
+Multiply by D, cap by 2D. Select the union of observation region groups
+incident to the requested vertex, retain ALL their column support
+including separators; solve B^T w approximately by LSQR and recompute
+actual residual. No exact stationarity or rank premise required.
+Do not use ridge or smooth prior rows as observations. Unqueried,
+unobserved and budget-exhausted coordinates retain 2D prior; combine
+three coordinate bounds by Euclidean norm capped 2D. bound_vertex_ids
+and max_bound_queries (default 96) select demand, in sorted vertex
+order; not optimal global acquisition policy. No directed rounding or
+interval proof. Rank fields are None on sparse route rather than
+manufactured dense ranks. Scoped to existing fixed-reference nonfree
+domain, same pose, externally justified measurement and D bounds.
+
+[Appearance matcher](../../src/smii/pipelines/appearance_correspondence.py)
+consumes supplied finite CanonicalMaterialRoster with exact reference
+carrier hash, canonical observer target ID, original part UV stencils and
+per-feature lower/upper canonical channel bounds. Reject exact duplicate
+global material stencils. Query inputs are calibrated pixel/depth
+envelopes and canonical intervals from the existing photometric inverse
+or another admitted producer. No raw feature extraction or camera
+calibration. For appearance compatibility intervals must overlap after
+the declared channel discrepancy allowance. For candidate reference point
+p0 and its barycentric displacement bound d, q0=R p0+t and possible
+camera z lies in intersected declared and swept depth interval [low,high].
+Necessary pixel condition ||L q0|| <= eps*high + ||LR|| d. Retain boundary
+and all uncertain candidates. Base-pose visibility is NOT a swept miss;
+only after singleton conditional identity do we perform reference
+visibility/refusal. Every true candidate must belong to the complete
+finite roster and satisfy the error model. No singleton authorization
+when complete_roster=False, multiple/no candidates, duplicate query
+claims or unresolved reference visibility; unresolved roster returned,
+accepted subset becomes existing UVRGBView. A complete raster or
+continuous mesh roster, actual feature detector, visibility of external
+occluders and measured calibration are NOT established by the supplied
+boolean. Candidate comparisons and UV/visibility counts charged;
+quadratic candidate enumeration, no acceleration claim. Original inverse
+performs final holdout and visibility. No automatic personal-body
+authorization.
+
+```plantuml
+@startuml
+skinparam monochrome true
+rectangle "Calibrated fullbright intervals + complete finite material roster" as A
+rectangle "Necessary appearance and swept perspective candidate tests" as C
+rectangle "Unique conditional addresses / unresolved candidates retained" as U
+rectangle "Original RGB and photometric face factors" as P
+rectangle "Shared global sparse displacement / region labels" as S
+rectangle "Original independent holdout and geometry gates" as G
+rectangle "Requested regional adjoint rows + full residual" as B
+A --> C
+C --> U
+U --> P
+P --> S
+S --> G
+P --> B
+@enduml
+```
+
+Local testing: final 42 passed in 3.74 s (11 new: 6 regional and 5
+appearance, plus 31 prior addressed geometry/photometric), previous
+20 acquisition tests passed in .85 s; total 62. Exact local/remote
+blobs: regional_capture db7feec57124bdd24b9493a8e6f135564c8c9ff0;
+direct_capture 8578a9fe94f3d1e41f488c2891223a45b41b27fc;
+regional tests 45eb3e735cc21648b8f52d3912d1b78d044554d2;
+appearance_correspondence 94d3f0473e7bdfa72f9ffd213ce7461683321a6f;
+appearance tests 3beeb04e87c7999d0473ae36ce3e1f1abcabf989.
+Connected 12x12 grid, 144 free vertices, 242 faces, 16 supplied
+regions, 63 separator vertices, 484 training camera factors and
+484 holdout observations, 432 DOFs, augmented sparse 8550 nonzeros
+(2555x432 logical entries). Dense default refused. Unscaled LSQR
+initial 1000-iteration budget refused; explicit 3000 cap with column
+scaling reduced measured iterations 2025 to 542 in same fixture.
+Max vertex error .069177095 mm, max heldout pixel residual
+1.39520643e-7 px for noiseless 4–6 mm varying depth displacement.
+Two selected vertices queried (6 coordinate solves), third retains
+prior by cap. Active pixel/normal cones run sparse constrained route;
+inconsistent data, factor budget and heldout-only normal refusal.
+Independent finite differences of constraint Jacobian and weighted
+Hessian, 40 seeded residual controls with 2-iteration proposals.
+Previous normal fixture agrees with dense candidate to 1e-7m;
+worst depth coordinate bound 100 ->16.71146 dense ->13.74689mm
+regional pull; tangent prior remains 100mm. Visualization generated
+and inspected. Appearance: 12 shuffled feature samples across
+four cameras with different calibrated colour illumination recover
+their supplied original material addresses, sparse inverse recovers
+6/9/12 mm synthetic displacement to 1e-7m, unobserved fourth fixed.
+Same broad geometry ambiguous without appearance, unique with
+canonical interval; 100 randomized deformations/noisy pixel truth
+retention controls, ambiguity/incomplete/duplicate/budget/target
+mismatch refusal. No actual skin/phone or human reconstruction
+accuracy inference.
+
+Attribution: Christopher C. Paige and Michael A. Saunders, LSQR:
+An Algorithm for Sparse Linear Equations and Sparse Least Squares
+(1982), DOI 10.1145/355984.355989. Classical sparse factor assembly
+and domain decomposition are not new DASHI claims. Formal existing
+separator owner gains two original consumer-factor readbacks on the
+same reopened carrier; differential owner reuses WeightedEnvelope
+for both pulled observation and residual budgets, adds separator
+non-descent/recovery, finite necessary candidate retention and
+conditional singleton identity, uniform appearance collision.
+Source-written, not Agda kernel checked; real norms, sparse machine
+correspondence and calibrated visibility/appearance remain analytic
+premises. Isolated local harness, no full checkout/installed suite,
+licensed model, real atlas/captures or actual morphology acceptance.
+
+Remaining P0: hierarchical sparse/block Schur or local preconditioner
+and actual whole-body scale/mesh/capture budget; accelerate full-face
+UV/visibility and candidate acquisition using exact old/new RTX support
+laws; continuous or source-complete real image feature roster and
+calibrated appearance intervals, actual camera/light protocol and
+independent morphology acceptance, personal ROM and manufacturing.
+No body promotion. No claim that sparse factor count proves end-to-end
+speedup. Real numerical enclosure, kernel and complete integration
+acceptance remain open.
