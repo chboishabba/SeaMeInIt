@@ -60,3 +60,20 @@ def test_same_hull_different_interior():
     out=support_observation(x,b,a,base_shape_radius=.2)
     assert not out['rows'].any() and out['pairwise_remainder']==0.
     assert np.linalg.norm(b[-1])==1.
+
+
+def test_actual_mask_calibration_and_provenance_gate():
+    from smii.body.multiview.silhouette_support import calibrated_mask_observation, segmentation_bounds
+    mask=np.zeros((8,9),dtype=bool); mask[2:5,3:7]=True
+    x=np.array([[2.5,1.5,0.],[6.5,1.5,0.],[6.5,4.5,0.],[2.5,4.5,0.]])
+    b=np.zeros((4,3,1)); b[:,0,0]=1
+    axes=[[1,0],[-1,0],[0,1],[0,-1]]
+    out=calibrated_mask_observation(x,b,mask,[[1,0,0],[0,1,0]],1.,[0.,0.],axes,base_shape_radius=.1,support_error=.01)
+    assert out['base_residual']==0. and out['observation_radius']==.02
+    assert out['pairwise_remainder']==0.
+    with pytest.raises(ValueError,match='outside'):
+        calibrated_mask_observation(x+1,b,mask,[[1,0,0],[0,1,0]],1.,[0.,0.],axes,base_shape_radius=.1,support_error=.01)
+    assert segmentation_bounds(None) is None
+    np.testing.assert_allclose(segmentation_bounds(mask.astype(float)),[3/9,2/8,7/9,5/8])
+    mask[0,0]=True
+    assert segmentation_bounds(mask.astype(float)) is None
