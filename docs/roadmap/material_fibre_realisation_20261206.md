@@ -1958,3 +1958,127 @@ conditioning, condensed active nonlinear solve, real raw-image
 material atlas/camera/light acquisition and independent personal
 morphology, personalized ROM and manufacture. No CI, SLR or
 physical promotion.
+
+
+## 2026-12-09 — complementary rows and triangular separator panels
+
+Extend existing RegionalSchur and nested_separator. For disjoint
+interior block A_i=Q R, retain original thin Q/R for interior readback.
+The local orthogonal complement maps residual to Q_perp^T(A_s s-b);
+its squared norm equals that of (I-Q Q^T)(A_s s-b). Re-factor the
+existing thin Q using packed Householder reflectors (dgeqrf), apply
+the transform to local active separator columns AND RHS (dormqr),
+retain trailing rows only. Never materialize full Q_perp. A square
+full-rank interior has no residual complement. Rows not touched by an
+interior are preserved unchanged. No coefficient thresholding.
+
+Further exact panel compression: for a complementary local tall
+matrix C and RHS d, QR C=U T, retain triangular T and the leading
+coordinates of U^T d. The squared norm of remaining RHS coordinates
+is a constant independent of the separator. Combine the constants
+from disjoint panels by Euclidean norm and retain one coefficient-free
+row when nonzero. Thus the ENTIRE minimized objective, not merely
+its minimizer or stationary equations, is preserved in real arithmetic.
+Second QR requires no full-column-rank assumption; original interior
+elimination still requires its existing rank gate. A completely
+separator-free tall panel contributes its constant residual. No
+missing residual is silently zero. Recheck original full stationarity
+during reverse readback as before. Ordinary f64 LAPACK, no interval
+or rank certification, possible refusal/roundoff/underflow.
+
+New compact_schur.py helper and optional nested_separator(compact_rows,
+compress_panels), preserving old projected mode. fit_direct_capture
+separator_row_mode='projected' (default), 'complement' or 'panel';
+nondefault requires explicit regional Schur and parent_regions.
+Existing original binding, nonlinear, holdout, uncertainty and staged
+publication code unchanged. Active constraints still use the full
+sparse nonlinear optimizer; this is initializer only. Warm
+bounded-correction may bypass nested compression as before. Upper
+QR retention continues only on actual ordered CSR equality and
+matching ownership; compact panels themselves are rebuilt globally.
+No support-local panel acquisition or persistent Householder cache.
+The constant row may change with RHS; no inferred coefficient reuse
+across representations. Aggregate max_projected_entries charges
+local reflector/panel storage estimates (including secondary QR);
+different accounting from old projection, not direct comparable
+operation counts or RSS/LAPACK workspace. Existing QR entry and
+block dimension caps remain. Report row_sizes, nonzeros_by_level,
+compact_rows, compress_panels in refinement diagnostic.
+
+```plantuml
+@startuml
+skinparam monochrome true
+rectangle "Original regional QR and separator panel" as A
+rectangle "Packed orthogonal complement: trailing rows" as C
+rectangle "Optional tall-panel QR" as T
+rectangle "Triangular separator rows + constant residual" as R
+rectangle "Next parent factor / root" as P
+rectangle "Original interior readback + stationarity + capture gates" as G
+A --> C
+C --> T
+T --> R
+R --> P
+P --> G
+A --> G
+@enduml
+```
+
+Executed local exact-source isolated operator tests only:
+9 passed in 5.91 s, 40 random full-rank nested systems with 200
+objective comparisons and Gram checks, 40 rank-deficient separator
+panels with 200 objective comparisons and zero-separator constant
+controls, square and empty cases, budget refusal, 144/324/576-vertex
+independently assembled two-camera depth-cleared perspective factors
+with the same ridge and unique mesh-edge regularizer. Compare against
+previous nested projection and one-level matrix-free separator solve,
+warm .002px-equivalent coefficient/RHS edits and cold readback.
+The new tests use independent sparse factor assembly, NOT PartUVAtlas
+binding or actual direct_capture invocation. No full installed
+regression, camera/normal/holdout gate execution this round. Added
+direct-capture panel/holdout rollback and active normal integration
+regression source in test_schur_refinement.py, NOT executed here.
+GitHub DNS unavailable in local container, no complete checkout.
+Matched locally executed exact blobs:
+regional_schur f5f8a4183a9bfeb7585cc5196d07d7a29f62112e (unchanged);
+compact_schur c7bb96ca9032c06ae02f62c70eb7da4a1570de08;
+schur_refinement 2eca0df3181ad8dbcae1efa94cadec1a4df25bf5;
+test_compact_schur a21135f9bdf8344661cdb80134d58e033829ac32.
+Remote integration blobs regional_capture af0ab9d5677ca04a9ab6dbe11f4807577b95bd09,
+direct_capture 86b3239c6cbcb595281ca0c7cf3015ad6c0b48f6,
+integration tests 883705b9dd71fa3beb60f4dcb381886a0cf6ea96
+(source-written, not local full pipeline executed). Earlier 78
+focused tests are historical, not rerun or added to new count.
+
+Independent operator measurements (OPENBLAS_NUM_THREADS=1,
+median of five nested solves and full readbacks, excludes initial
+fine factorization, input assembly, atlas/visibility and physical
+gates; no end-to-end timing or actual memory claim):
+144 vertices 432->189->69->0 remaining DOFs. Root rows original
+2555, complement 2192, panel 337; root nnz 114159 ->3450.
+QR entries 762318 ->681984 ->230022. Median .062909/.037910/.014628s.
+324 vertices 972->465->105->0. Root rows 5987 ->5120 ->493;
+root nnz 304095 ->6309. QR entries 2485134 ->2211336 ->644622.
+Median .134284/.115937/.037321s. New projected work charge 960302
+vs old 429678, includes two transform panels and reflector estimates;
+not a claim all work reduced proportionally.
+576 vertices 1728->861->276->0. Both old projection and complement
+alone refuse existing 5M QR-entry/384-block budget; panel route
+10859->4236->1324 rows, QR entries 1597098, projected charge 1835438,
+median .079666s. All max metric coordinate differences vs old
+one-level solver <1.6e-11m, synthetic numerical agreement only.
+Edited factor reuse 144 [15,2,0] of [16,3,1], 324 [35,3,0] of
+[36,4,1], 576 [63,8,0] of [64,9,1]. Root properly rebuilds.
+Visualization generated from measurements and inspected. Established
+orthogonal QR and square-root marginalization prior art retained
+(Demmel et al. CVPR 2021; Paige/Saunders LSQR 1982); no novelty claim
+for QR or nested dissection.
+
+DASHI original SeparatorGlueExact adds PanelResidualExact.splitTwoRows
+cleared rational squared residual identity and ConstantResidualMinimum
+finite Nat cost offset equivalence and omitted constant counterexample.
+Source-written only, no Agda kernel. No full matrix QR or LAPACK theorem.
+Remaining: actual direct-capture installed execution, support-local
+retained triangular panels and RHS transforms, bound realistic
+connected edited corrections, condensed active nonlinear solve,
+whole-body scale, raw image/atlas/calibration and independent
+morphology, actual ROM and manufacturing. No SLR, CI or promotion.
