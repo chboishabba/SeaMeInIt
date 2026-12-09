@@ -983,3 +983,143 @@ transport radius over a declared displacement domain rather than
 tolerance-based identification. Then consume actual calibrated same-pose
 RGB views with the real atlas/cross-carrier map and independent morphology
 acceptance. Retain body/ROM/garment separation and all physical gates.
+
+
+## 2026-12-09 — RTX-conditioned material transport and swept visibility
+
+Recovered current specialist owners (not assumed merged):
+- dashi_agda PR #1588, a805e8ae2f1bf50a4ffeb2633017f8e5985083b7,
+  DASHI/Programmes/RTXFiniteVisibilityFrontierExact.agda:
+  exactFilter, repeatedExact, survivingWinner, newFromOldMiss.
+- same head RTXRetainedTransportChartsExact and
+  Docs/roadmaps/RTXFiniteVisibilityFrontierP020261208.md: signed retained
+  contributions, observer-demand footprint, unresolved not miss.
+- dashiRTX PR #6, 156b9c9ef02acdfa47448ab0c112dd848afbef9c,
+  native/src/virtual_geometry.rs support/entry: positive-depth conservative
+  projected-box rejection, stable identity, unknown vs miss. No dependency
+  on Rust renderer runtime or SLR, no claim of native GPU or kernel acceptance.
+  Use the merged RTXLightTransportRefinementExact interface in SMII's
+  existing Agda owner, not a direct import of the unmerged specialist.
+
+[Material transport](../../src/smii/pipelines/capture_transport.py)
+retains the actual signed difference of original vertex stencils b-a.
+For x_v=x_v^0+delta_v, ||delta_v||<=D, define d0=sum_v(b_v-a_v)x_v^0.
+Then p_b=p_a+d0+eta with ||eta||<=D||b-a||_1, sharp over independent
+vertex displacement balls (delta_v=D sign(b_v-a_v) times a fixed unit
+direction). Shared-edge equal global stencils give zero offset/residual.
+For each view with measured pixel, positive camera-z upper bound Z and
+pixel error eps, ||L(R p_b+t)||<=eps Z; after transport,
+||L(R(p_a+d0)+t)||<=eps Z+||LR|| D||b-a||_1. The known offset belongs
+in the RHS, not in the uncertainty radius. Existing SVD ellipsoid
+and original sparse inverse consume the transported constraints.
+
+Existing fit_uv_rgb_scan extends with max_transport_m (None by default
+preserves exact material-stencil equality), and inspect_swept_visibility
+(default false). First-view address is anchor; no automatic row matching.
+All actual observed addresses must have externally supported original
+pixel/depth envelopes. max_transport_m caps ||d0||+D||b-a||_1.
+D is the existing maximum per-vertex displacement policy, not an inferred
+anatomy tolerance. For nonzero transport residual, the LS centre is checked
+against the outer numerator and expanded depth interval, not falsely
+reported as an original pixel residual (None). This remains an outer
+bound; feasible points may be refused if the centre is outside it.
+Final fitted geometry checks all ORIGINAL per-view addresses, original
+pixel/depth bounds, reference/fitted visibility, deformation and holdout.
+Only anchor stencils enter the metric fitter, so nonanchor-only vertices
+are not automatically fitted or independently measured. No detector UV
+uncertainty distribution, calibration, matching or true anatomical
+correspondence is inferred.
+
+Swept visibility: each camera-coordinate vertex is bounded by its
+reference coordinate plus/minus D times the respective row norm of R.
+An addressed point has a positive-depth swept box, so its normalized
+projection lies in the rectangle obtained from the four extrema of x/z,
+y/z. For each other face, form its swept box [l,h]. A possible ray hit
+at depth z requires positive z no farther than the target upper depth.
+For target normalized cone [u,v] on an axis and positive face z interval,
+necessary conditions are h_axis >= min(u*l_z,u*h_z) and
+l_axis <= max(v*l_z,v*h_z). This is the signed cone condition recovered
+from RTX native support. Retain boundary, near-plane crossing and all
+unresolved candidates. A distant or behind-face box can be excluded;
+old miss alone cannot justify exclusion. No actual hierarchy or retained
+frame cache is installed in SMII yet; this is full-face vectorized
+candidate filtering, not a speed benchmark or incremental renderer.
+
+To close a sufficient own-face condition, take camera-space target
+triangle a,a+e,a+f and d=D||R||. Its signed plane volume is a dot(e cross f).
+Under deformation, the cross-product change has norm at most
+C=2d(||e||+||f||)+4d^2, and absolute signed-volume change at most
+d||e cross f||+(||a||+d)C. A strict positive absolute volume margin
+keeps the plane away from the camera (non-grazing). If no other face
+candidate remains and the positive-depth swept target projection is
+strictly inside the image, the actual addressed point is visible
+throughout this domain in real arithmetic for this supplied opaque mesh.
+The numerical conditional_clear diagnostic is sufficient, not necessary,
+and uses ordinary float64 plus heuristic slack, not directed rounding.
+Unresolved is not a rejection of actual visibility; final original
+per-pose visibility checks remain mandatory. No external occluders,
+self-intersection/manifold or arbitrary pose calibration guarantee.
+One additional full-face sweep is charged per inspected observation.
+
+```plantuml
+@startuml
+skinparam monochrome true
+rectangle "Original UV addresses in each camera" as A
+rectangle "Exact reference offset + signed stencil residual" as B
+rectangle "Transported depth-cleared constraints" as C
+rectangle "Existing SVD / addressed sparse fit" as F
+rectangle "Original pixel/depth/visibility gates" as G
+rectangle "Swept target cone and all face boxes" as S
+rectangle "Possible other faces + target-plane margin" as V
+A --> B
+B --> C
+C --> F
+F --> G
+A --> G : retain original stencils
+A --> S
+S --> V : no unsupported miss
+V ..> G : diagnostic only
+@enduml
+```
+
+Executed local tests: 19 passed in .64 s (6 new + prior 13 RGB/depth),
+20 previous acquisition tests passed in 1.04 s. 200 sharp signed residual
+attainments, 200 noisy transported ellipsoids, shared-edge zero and
+bad face refusal, jittered RGB fit/cap refusal, 9,300 independent
+ray/triangle comparisons in random deformation cohort (no positive
+hits in that cohort), a deterministic new occluder plus 100 positive
+random perturbations biased toward the newly occluding region, near
+plane retention/refusal, 100 admitted non-grazing triangle samples,
+large-domain and clipping refusal. The 32-face synthetic fixture retains
+one of 31 possible other faces (zero at D=0), not a full-body speed claim.
+The jittered four-camera fixture (UV shift .001,-.001) has known
+offset .424264 mm and residual radius .100000 mm, fitted displacement
+5.997008/8.999997/11.996988 mm, max vertex error .00302223 mm,
+holdout max .00127700 mm, triangulation radii 2.652–4.450 mm, fourth
+vertex unchanged. These are synthetic noiseless results, not sensor
+accuracy. Visualization generated and inspected. Exact matched blobs:
+capture_transport 99f201d7cbb8316d1888eaea5462e5ffd75d8b09;
+addressed_rgb b9a2af95fa50e71bbdafc12747e45457a5dd6031;
+test_capture_transport e3815b284359087ed3f32823a11beb4409159a43.
+Previous source blobs verified before modification. Isolated package,
+no complete checkout or full installed suite. An initial local edit
+shadowed the metric radii list; corrected before commits. Initial
+blocker fixture at x=.18 did not reach the cone; moved to x=.12 to
+actually exercise the new-occluder case. No native Rust/Agda kernel,
+real model, camera or anatomy acceptance.
+
+DASHI differential owner now reuses weightedEnvelopeSound for
+coefficient mass, composes sensor/transport numerator budgets, proves
+positive nonnegative scalar cone necessity and instantiates merged
+RTXLightTransportRefinementExact with an omitted-miss premise and
+preservation of the full ordered hit list (material identity ties must
+not be lost). Signed real/float interval lowering and the own-face
+volume bound still require continuous formal transport; source written,
+not kernel checked. See RTX prior-art/source attribution in its original
+roadmap, no new claim of renderer or cone-tracing novelty. Next:
+real calibration and actual material-address capture with explicit
+cross-carrier atlas, independently validated morphology, then
+personal ROM and garment acceptance. Further computational work:
+candidate hierarchy/retained visibility only under exact support
+and old/new edit laws, direct original sparse multi-address fitting
+to avoid anchor-outer relaxation, and interval-safe numerical lowering.
