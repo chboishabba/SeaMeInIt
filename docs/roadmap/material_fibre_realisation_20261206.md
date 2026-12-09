@@ -1229,3 +1229,150 @@ T ..> G : correspondence candidate
 N ..> G : future normal constraint
 @enduml
 ```
+
+
+## 2026-12-09 — direct original-stencil RGB and photometric normal inverse
+
+[Direct capture](../../src/smii/pipelines/direct_capture.py) welds
+the existing UVRGBView, PartUVAtlas, PinholeVisibility, photometric_normal
+and material_geometry owners. Each view has its own part/UV/pixel roster;
+there is no matched-row, common-anchor, triangulation or metric-sphere
+intermediate. Reference and fitted visibility are checked on the complete
+supplied mesh. UVNormalView extends the existing camera view with
+world-frame oriented normals, angular radii and constituent lighting
+capture IDs. photometric_rgb_view consumes the existing calibrated
+one-channel unshadowed Lambertian producer, then adds an explicitly
+supplied angular model discrepancy (including flat triangle vs smooth
+surface difference). Only strict interior face addresses admit a face
+normal. No automatic light, camera, normal or anatomical correspondence
+calibration. All data must refer to the same declared registered pose.
+
+For an original material stencil b_i, X_i=sum_v b_iv x_v, camera
+q_i=R_i X_i+t_i, and positive depth z_i, the exact fixed-camera
+pixel-error condition is ||L_i q_i|| <= eps_i z_i, plus the original
+depth interval. This is convex in x_v; squaring with z_i>0 is equivalent.
+For the original triangle e=x1-x0, f=x2-x0, c=e cross f and unit measured
+n with 0<theta<pi/2, the exact oriented normal condition is
+n dot c>0 and ||c cross n||^2 <= sin(theta)^2 ||c||^2, for nondegenerate
+faces. This is nonlinear in free vertices, not a joint SOCP.
+The solver uses scaled displacement coordinates x=x0+D*u, weighted
+depth-cleared numerator and measured-normal tangent centre residuals,
+ridge and actual material-edge difference priors. Initial centre is
+an augmented least-squares solve with factored regularizer, not normal
+equations. SLSQP uses analytic gradients of the squared pixel, displacement
+and normal constraints; the latter are normalized by reference area and
+sin(theta)^2. A conservative 1e-8 squared-cone interior guard reduces
+numerical boundary overshoot; it may refuse boundary-only feasible
+problems. Positive depth intervals are retained unchanged. Solver success
+is not a global optimum/feasibility or interval certificate. Stretch,
+orientation, nondegeneracy, displacement, original pixels/depth,
+visibility and original oriented normals are independently rechecked.
+Holdout never enters the solver objective or constraints, only its
+separate reference and final validation gates. All capture and underlying
+lighting IDs distinct; IDs do not prove acquisition independence.
+Only training stencil support and normal-face vertices can move, and
+holdout must touch all moved support. Coverage is not identifiability.
+The existing material_geometry final deformation gates remain; no
+whole-mesh self-intersection or BodyCarrier authorization. Dense local
+solver defaults max_free_vertices=128 and max_dense_entries=2,000,000
+(dimension estimate, not a memory cap), bounded iterations and charged
+full-face visibility/UV checks. This is not a whole-body runtime claim.
+The original sparse metric and triangulation routes remain available.
+
+Consumer-local finite-domain uncertainty: for every valid face normal
+measurement, |n dot e| <= sin(theta)||e|| <= sin(theta)(||e0||+2D),
+and similarly for f. Normalize these two linear rows by those upper
+bounds. Normalize each 2-row camera numerator block by eps_i Z_i
+with upper depth Z_i. For the stacked Q and offset q on scaled
+displacements, m camera blocks and j normal measurements imply
+||Q u+q||<=sqrt(m+2j). Thus pairwise ||Q(u-u')||<=2sqrt(m+2j).
+Retain full right-singular basis, split V_r/V_u by relative numerical
+threshold 1e-10, retain discarded directions rather than assert exact
+null. For vertex/coordinate projection P, a sufficient bound in metres is
+min(2D, D*(2sqrt(m+2j)||P V_r Sigma_r^-1||
+          +2sqrt(number_free_vertices)||P V_u||)).
+Prior radius is per vertex D, full scaled domain radius sqrt(n).
+Outputs training-only vertex and coordinate bounds, with nonfree
+physical prior 2D retained rather than claiming unobserved certainty.
+This is an exact real-arithmetic outer implication evaluated in f64,
+not a directed-rounding or posterior probability result. Rank of these
+linear necessary rows is diagnostic, not uniqueness of nonlinear
+constraint set. In the fixed centroid/normal triangle fixture, tangent
+translations preserving centroid and oriented plane produce identical
+observations. The additional normal narrows depth but not free tangent
+coordinates. A depth-cleared residual objective may prefer smaller
+depth when pixels disagree; the explicit prior and unresolved coordinate
+bounds must remain visible rather than interpret one optimum as truth.
+
+```plantuml
+@startuml
+skinparam monochrome true
+rectangle "Original per-camera UV/pixel/depth evidence" as P
+rectangle "Calibrated lights + material-addressed normal envelope" as N
+rectangle "Direct mesh perspective cones" as C
+rectangle "Oriented face normal cones" as M
+rectangle "Local constrained inverse + explicit prior" as I
+rectangle "Original pixel/depth/normal + holdout + visibility gates" as G
+rectangle "Training-domain consumer-local coordinate bounds" as B
+P --> C
+N --> M
+C --> I
+M --> I
+I --> G
+C --> B
+M --> B
+@enduml
+```
+
+Local execution: 31 passed in 1.44 s (7 new + 24 earlier RGB/depth/
+photometric), 20 prior acquisition tests passed in .79 s. New tests:
+unequal unmatched 3-vs-4 sample training rosters; real normal adapter
+and tilt; heldout-only normal rejection (no leakage), reversed normal,
+duplicate underlying lighting IDs; dense/visibility and boundary
+address gates; active perspective cone with inconsistent data refusal;
+100 exact centroid/normal-preserving tangent deformations and coordinate
+bound checks; active normal cone with competing prior. The initial
+zero-start solver left millimetre-scale arbitrary tangent movement;
+stable factored LS initialization corrected the numerical representative,
+without claiming tangential measurement. Strict final recheck exposed
+boundary overshoot in preliminary cases; normalized cone and small
+interior guard now tested. Boundary-only feasible and other solver
+refusals remain possible. No general feasibility claim.
+Final exact Git blobs matched local executed files: direct_capture
+5537a1ff77e624023a1d71298ef2b871209cb71a; test_direct_capture
+1561b4b4babcf8c7bbabf7f703af889517c211be. Exact previous owner blobs
+addressed_capture ec9229ebca7fc391da8413266595b32f314c6eb6,
+addressed_rgb b9a2af95fa50e71bbdafc12747e45457a5dd6031,
+addressed_scan d2d2a0fd189bc3772af20f1b9147f885a9cd2097,
+photometric_capture 77ce5ce09053398f8fe8ebd20ad9c22cfdd4c725,
+capture_transport 99f201d7cbb8316d1888eaea5462e5ffd75d8b09.
+Synthetic noiseless unmatched RGB: max vertex error 6.054e-6 mm,
+heldout max pixel residual 1.803e-7 px, row rank 9/9. Distinct normal
+fixture: actual tilt 2.56064 degrees, angle envelope .0327391 degrees;
+RGB-only centroid rank 3/9, fused row rank 5/9, max depth error .0119765
+mm and max vertex error .268060 mm, heldout angular residual
+2.80e-9 degrees. Worst training pairwise depth coordinate bound
+100 -> 16.71146 mm; X/Y remain 100 mm and fourth vertex prior fixed.
+These are synthetic fixture values, not real sensor accuracy. Visualization
+generated and inspected. Exact full prior package was not installed;
+isolated local harness uses extracted existing material chart/geometry.
+No licensed body, actual capture, full suite, GPU or Agda kernel run.
+
+Attribution: Fredrik Kahl and Richard Hartley, Multiple-View Geometry
+Under the L-infinity Norm (2008), DOI 10.1109/TPAMI.2007.70824;
+Jaesik Park, Sudipta N. Sinha, Yasuyuki Matsushita, Yu-Wing Tai,
+In So Kweon, Multiview Photometric Stereo Using Planar Mesh
+Parameterization (ICCV 2013, pp.1161-1168),
+https://www.cv-foundation.org/openaccess/content_iccv_2013/html/Park_Multiview_Photometric_Stereo_2013_ICCV_paper.html .
+DASHI differential owner adds finite centroid/slope separation on
+restricted fixed-xy nonnegative graph height chart and exact free tangent
+collision; real cone, continuous normal, numerical SVD proof remain
+analytic, no kernel checked claim.
+
+Next P0: use consumer-directed regional sparse solve rather than dense
+whole-body extrapolation; compute unresolved tangent/normal coordinate
+demands, add fullbright-derived matched material evidence with explicit
+appearance variation and correspondence bounds, actual calibrated RAW
+and light protocol including model-discrepancy validation, real atlas
+cross-carrier and independent actual morphology. Personal ROM and
+manufacturing remain independent gates. No new SLR or CI changes.
