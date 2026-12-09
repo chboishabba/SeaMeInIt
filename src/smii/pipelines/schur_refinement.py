@@ -34,7 +34,7 @@ def projected_columns(factor, columns, *, max_entries):
     return C,work
 
 
-def nested_separator(factor,rhs,levels,*,initial,max_iterations,max_block_dofs,max_qr_entries,max_projected_entries,previous=None):
+def nested_separator(factor,rhs,levels,*,initial,max_iterations,max_block_dofs,max_qr_entries,max_projected_entries,previous=None,compact_rows=False,compress_panels=False):
     """Eliminate each nested level on its actual reduced row support.
 
     Levels label original columns; -1 denotes the retained separator.
@@ -44,11 +44,13 @@ def nested_separator(factor,rhs,levels,*,initial,max_iterations,max_block_dofs,m
     retained_factors={}; old_factors=getattr(previous,"nested_factors",{})
     reused=[F.reused_blocks]; rebuilt=[F.refactored_blocks]
     sizes=[F.A.shape[1],len(F.separator)]; qr=F.qr_entries; projected=0
+    row_sizes=[F.A.shape[0]]; nonzeros=[F.A.nnz]
     initial_ids=F.separator.copy(); initial=np.zeros(len(initial_ids)) if initial is None else np.asarray(initial,dtype=float)
     if (b.shape!=(F.A.shape[0],) or not np.isfinite(b).all()
             or initial.shape!=(len(initial_ids),) or not np.isfinite(initial).all()
             or any(type(n) is not int or n<1 for n in (max_iterations,max_block_dofs,max_qr_entries,max_projected_entries))
-            or qr>max_qr_entries):
+            or qr>max_qr_entries or type(compact_rows) is not bool
+            or type(compress_panels) is not bool or (compress_panels and not compact_rows)):
         raise ValueError('invalid nested Schur RHS or budget')
     for labels in levels:
         labels=np.asarray(labels)
@@ -60,8 +62,15 @@ def nested_separator(factor,rhs,levels,*,initial,max_iterations,max_block_dofs,m
         indices=retained_indices
         if projected>=max_projected_entries or qr>=max_qr_entries:
             raise ValueError('nested Schur aggregate budget exceeded')
-        B,cost=projected_columns(F,np.arange(len(F.separator)),max_entries=max_projected_entries-projected)
-        projected+=cost; chain.append((F,b)); b=F.project(b)
+        chain.append((F,b))
+        if compact_rows:
+            from .compact_schur import complementary_system
+            B,b,cost=complementary_system(F,b,max_entries=max_projected_entries-projected,
+                                          compress_panels=compress_panels)
+        else:
+            B,cost=projected_columns(F,np.arange(len(F.separator)),max_entries=max_projected_entries-projected)
+            b=F.project(b)
+        projected+=cost; row_sizes.append(B.shape[0]); nonzeros.append(B.nnz)
         key=tuple(map(int,indices)); old=old_factors.get(key)
         if old is not None and not np.array_equal(old.owners,owners): old=None
         F=RegionalSchur(B,owners,max_block_dofs=max_block_dofs,max_qr_entries=max_qr_entries-qr,previous=old)
@@ -78,7 +87,8 @@ def nested_separator(factor,rhs,levels,*,initial,max_iterations,max_block_dofs,m
         state=_SchurState(parent,old_rhs,x,iterations)
     state.refinement={'mode':'nested' if chain else 'full','separator_sizes':sizes,
                       'projected_entries':projected,'total_qr_entries':qr,
-                      'reused_by_level':reused,'refactored_by_level':rebuilt}
+                      'reused_by_level':reused,'refactored_by_level':rebuilt,
+                      'compact_rows':compact_rows,'compress_panels':compress_panels,'row_sizes':row_sizes,'nonzeros_by_level':nonzeros}
     state.nested_factors=retained_factors
     return state
 
