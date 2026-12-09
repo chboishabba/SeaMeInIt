@@ -104,3 +104,56 @@ def fit_addressed_scan(reference_vertices,faces,training,holdout,*,provenance,
             "stretch":stretch,"provenance":provenance,
             "claim":"addressed scan candidate, unobserved geometry remains prior; no anatomical authorization",
             "promotion":0}
+
+
+@dataclass(frozen=True)
+class UVDepthCapture:
+    """Measured part-UV pixels and camera-axis depth in one registered pose."""
+    capture_id: str
+    camera: object
+    parts: np.ndarray
+    uv: np.ndarray
+    pixels: np.ndarray
+    depths_m: np.ndarray
+    error_m: np.ndarray
+    pixel_tolerance: float
+
+
+def fit_uv_depth_scan(reference_vertices, faces, atlas, training, holdout, *,
+                      max_checks_per_capture, **fit_policy):
+    """Resolve and validate measured UV-depth data through the existing fitter.
+
+    All cameras must observe the same declared articulated reference carrier.
+    Recheck reference visibility at the fitted geometry, including holdout.
+    No detector inference, automatic registration, or body authorization.
+    """
+    from .addressed_capture import Address, PinholeVisibility, bind_depth_capture
+    train, test = tuple(training), tuple(holdout)
+    if (not train or not test
+            or len({c.capture_id for c in train+test}) != len(train)+len(test)
+            or type(max_checks_per_capture) is not int or max_checks_per_capture < 1):
+        raise ValueError("unique independent capture identities and explicit budget required")
+    def bind(c):
+        vis = PinholeVisibility(reference_vertices, faces, c.camera)
+        return ScanObservation(**bind_depth_capture(
+            atlas, vis, c.capture_id, c.parts, c.uv, c.pixels,
+            c.depths_m, c.error_m, pixel_tolerance=c.pixel_tolerance,
+            max_checks=max_checks_per_capture))
+    a, b = tuple(map(bind, train)), tuple(map(bind, test))
+    result = fit_addressed_scan(reference_vertices, faces, a, b, **fit_policy)
+    reopened = []
+    for capture, row in zip(train+test, a+b):
+        vis = PinholeVisibility(result["vertices_m"], result["faces"], capture.camera)
+        residuals = []
+        for fid, weights, pixel in zip(row.face_ids, row.barycentric, capture.pixels):
+            px, _ = vis.reopen(Address(int(fid), weights), pixel,
+                               pixel_tolerance=capture.pixel_tolerance,
+                               max_checks=max_checks_per_capture)
+            residuals.append(float(np.linalg.norm(px-pixel)))
+        reopened.append({"capture_id": capture.capture_id, "count": len(residuals),
+                         "max_fitted_reprojection_error_px": max(residuals)})
+    result["atlas_carrier_id"] = atlas.carrier_id
+    result["fitted_visibility"] = reopened
+    result["claim"] = ("addressed UV-depth scan candidate with reference and fitted mesh "
+                       "visibility checks; unobserved geometry remains prior; no authorization")
+    return result
