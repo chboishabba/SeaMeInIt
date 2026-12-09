@@ -48,7 +48,8 @@ def fit_direct_capture(reference_vertices, faces, atlas, training, holdout, *,
                        max_free_vertices=128, max_dense_entries=2_000_000,
                        max_iterations=500, face_regions=None,
                        max_factor_entries=5_000_000, bound_vertex_ids=(), max_bound_queries=96,
-                       regional_schur=False, max_block_dofs=384, max_qr_entries=5_000_000):
+                       regional_schur=False, max_block_dofs=384, max_qr_entries=5_000_000,
+                       schur_resident=None):
     """Fit original camera cones and optional oriented face normals.
 
     Each view has its own roster; neither matching rows nor common anchors
@@ -105,6 +106,11 @@ def fit_direct_capture(reference_vertices, faces, atlas, training, holdout, *,
     regional = face_regions is not None
     if type(regional_schur) is not bool or (regional_schur and not regional):
         raise ValueError("regional Schur requires explicit face regions")
+    pending=None
+    if schur_resident is not None:
+        from .regional_schur import SchurCaptureResident
+        if not regional_schur or not isinstance(schur_resident,SchurCaptureResident):
+            raise ValueError('Schur resident requires explicit regional Schur route')
     if regional:
         from .regional_capture import solve_regional
         labels=np.asarray(face_regions); targets=np.asarray(bound_vertex_ids)
@@ -116,7 +122,9 @@ def fit_direct_capture(reference_vertices, faces, atlas, training, holdout, *,
         scaled,region_info=solve_regional(v,f,a,free,D,ridge_weight,smooth_weight,labels,
             normal_type=UVNormalView,max_factor_entries=max_factor_entries,max_iterations=max_iterations,
             targets=np.unique(targets).astype(int),max_queries=max_bound_queries,
-            schur=regional_schur,max_block_dofs=max_block_dofs,max_qr_entries=max_qr_entries)
+            schur=regional_schur,max_block_dofs=max_block_dofs,max_qr_entries=max_qr_entries,
+            schur_resident=schur_resident)
+        pending=region_info.pop('_pending_schur')
     else:
         region_info=None
     # Bound local dense dimensions before allocation; not a byte/RSS cap.
@@ -256,7 +264,7 @@ def fit_direct_capture(reference_vertices, faces, atlas, training, holdout, *,
     # declared physical prior, not a zero measurement bound, is retained.
     # Rank of depth-cleared numerator and tangent centre rows, not a
     # uniqueness proof for inequality constraints or the nonlinear inverse.
-    return {'vertices_m':x,'faces':f.copy(),'displacement_m':delta,'stretch':stretch,
+    result={'vertices_m':x,'faces':f.copy(),'displacement_m':delta,'stretch':stretch,
             'observed_vertices':observed,'holdout_touched_vertices':validated,
             'unobserved_vertex_ids':np.flatnonzero(~observed),'training':tr,'holdout':te,
             'pixel_row_rank':pixel_rank,
@@ -266,3 +274,7 @@ def fit_direct_capture(reference_vertices, faces, atlas, training, holdout, *,
             'bound_scope':'conditional on fixed nonfree reference vertices and declared training domain; nonfree prior retained',
             'visibility_checks':cost,'atlas_carrier_id':atlas.carrier_id,'provenance':provenance,
             'claim':'direct conditional calibrated surface candidate; prior and measurement not equivalent', 'promotion':0}
+    if pending is not None:
+        schur_resident.publish(pending)
+        region_info['schur']['resident_generation']=schur_resident.generation
+    return result
