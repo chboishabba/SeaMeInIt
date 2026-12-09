@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import numpy as np
 from .addressed_capture import PinholeVisibility, _same, _stencil
 from .addressed_scan import ScanObservation, fit_addressed_scan
+from .capture_transport import stencil_transport, swept_other_faces
 
 
 def _check_point(point, vis, pixel, error, depths):
@@ -16,7 +17,8 @@ def _check_point(point, vis, pixel, error, depths):
     return residual
 
 
-def triangulate_point(views, pixels, errors, depth_bounds, *, max_radius_m, rank_threshold=1e-10):
+def triangulate_point(views, pixels, errors, depth_bounds, *, max_radius_m, rank_threshold=1e-10,
+                      reference_offsets=None, transport_radii=None):
     """Numerical outer ellipsoid for fixed calibrated pinhole observations.
 
     Views are validated PinholeVisibility instances. Every admissible point
@@ -33,18 +35,27 @@ def triangulate_point(views, pixels, errors, depth_bounds, *, max_radius_m, rank
             or not np.isfinite(max_radius_m) or max_radius_m<=0
             or not 0<rank_threshold<1):
         raise ValueError('invalid triangulation domain')
+    offsets=np.zeros((m,3)) if reference_offsets is None else np.asarray(reference_offsets,dtype=float)
+    radii=np.zeros(m) if transport_radii is None else np.asarray(transport_radii,dtype=float)
+    if (offsets.shape!=(m,3) or radii.shape!=(m,) or not np.isfinite(offsets).all()
+            or not np.isfinite(radii).all() or np.any(radii<0)):
+        raise ValueError('invalid correspondence transport domain')
     origin=-views[0].R.T@views[0].t
     rows, rhs=[],[]
-    for v,px,err,domain in zip(views,p,e,d):
+    blocks=[]
+    for v,px,err,domain,offset,rem in zip(views,p,e,d,offsets,radii):
         if np.any(px<0) or np.any(px>=v.size):
             raise ValueError('measured pixel outside image')
         # z * (project(X)-px) = L * (R X + t).
         L=np.column_stack((np.diag(np.diag(v.K)[:2]), v.K[:2,2]-px))
-        weight=err*domain[1]
+        LR=L@v.R
+        extra=np.linalg.norm(LR,2)*rem
+        weight=err*domain[1]+extra
         if not np.isfinite(weight) or weight<=0:
             raise ValueError('invalid scaled pixel budget')
-        rows.append((L@v.R)/weight)
-        rhs.append((-L@(v.R@origin+v.t))/weight)
+        rows.append(LR/weight)
+        rhs.append((-L@(v.R@(origin+offset)+v.t))/weight)
+        blocks.append((L,weight))
     A,y=np.vstack(rows),np.concatenate(rhs)
     if not np.isfinite(A).all() or not np.isfinite(y).all():
         raise ValueError('nonfinite triangulation system')
@@ -60,11 +71,24 @@ def triangulate_point(views, pixels, errors, depth_bounds, *, max_radius_m, rank
     radius=float(axes[-1])
     if not np.isfinite(radius) or radius>max_radius_m:
         raise ValueError('triangulation uncertainty exceeds metric budget')
-    pixel_residuals=np.array([_check_point(point,v,px,err,z)
-                             for v,px,err,z in zip(views,p,e,d)])
+    residuals=[]
+    for v,px,err,z,offset,rem,(L,weight) in zip(views,p,e,d,offsets,radii,blocks):
+        nominal=point+offset
+        if rem==0:
+            residuals.append(_check_point(nominal,v,px,err,z))
+        else:
+            q=v.R@nominal+v.t
+            dz=rem*np.linalg.norm(v.R[2])
+            numerator=float(np.linalg.norm(L@q))
+            if (not np.isfinite(q).all() or not np.isfinite(numerator)
+                    or not z[0]-dz<=q[2]<=z[1]+dz or numerator>weight):
+                raise ValueError('centre outside transported numerator envelope')
+            residuals.append(None)  # not an original pixel residual
+    pixel_residuals=residuals if any(x is None for x in residuals) else np.asarray(residuals)
     return {'point_m':point,'radius_m':radius,'principal_radii_m':axes,
             'principal_directions':Vt.T,'normalized_residual':residual,
-            'pixel_residuals':pixel_residuals}
+            'pixel_residuals':pixel_residuals,'reference_offsets_m':offsets,
+            'transport_radii_m':radii}
 
 
 @dataclass(frozen=True)
@@ -86,17 +110,24 @@ class UVRGBGroup:
 
 
 def fit_uv_rgb_scan(reference_vertices, faces, atlas, training, holdout, *,
-                    max_checks, max_point_radius_m, **fit_policy):
+                    max_checks, max_point_radius_m, max_transport_m=None,
+                    inspect_swept_visibility=False, **fit_policy):
     """Triangulate independent same-pose groups, fit existing addressed scan.
 
-    Within a group rows must identify the same material stencil in each
-    camera. Holdout is disjoint by capture IDs, not statistical proof.
+    Default requires exact material stencils. Opt-in transport uses a common
+    first-view address, known reference offset and bounded vertex motion.
+    Holdout is disjoint by capture IDs, not statistical proof.
     Original pixel/depth constraints and visibility are rechecked after fit.
     """
     train,test=tuple(training),tuple(holdout); groups=train+test
     if (not train or not test or type(max_checks) is not int or max_checks<1
             or len(reference_vertices)!=atlas.vertex_count or not np.array_equal(faces,atlas.faces)):
         raise ValueError('invalid RGB fit carrier or policy')
+    D=fit_policy.get('max_displacement_m')
+    if (max_transport_m is not None and (not np.isfinite(max_transport_m) or max_transport_m<=0)):
+        raise ValueError('invalid material transport cap')
+    if (max_transport_m is not None or inspect_swept_visibility) and (D is None or not np.isfinite(D) or D<=0):
+        raise ValueError('explicit finite displacement domain required')
     ids=[g.group_id for g in groups]; captures=[v.capture_id for g in groups for v in g.views]
     if (any(not isinstance(i,str) or not i.strip() for i in ids+captures)
             or len(set(ids))!=len(ids) or len(set(captures))!=len(captures)):
@@ -113,7 +144,7 @@ def fit_uv_rgb_scan(reference_vertices, faces, atlas, training, holdout, *,
                     or np.shape(v.uv)!=(n,2) or np.shape(v.pixels)!=(n,2)
                     or np.shape(v.pixel_error_px)!=(n,) or np.shape(v.depth_bounds_m)!=(n,2)):
                 raise ValueError('mismatched RGB observation roster')
-            cost+=n*(2*len(faces)+max_uv)
+            cost+=n*((2+int(inspect_swept_visibility))*len(faces)+max_uv)
     if cost>max_checks:
         raise ValueError('RGB aggregate visibility budget exceeded')
     rows=[]; bound_records=[]; addresses_by_group=[]
@@ -129,11 +160,21 @@ def fit_uv_rgb_scan(reference_vertices, faces, atlas, training, holdout, *,
             # Exact equality of normalized floating stencils is intentional:
             # even a small UV discrepancy is not free metric information.
             first=_stencil(atlas.faces[resolved[0].face_id],resolved[0].barycentric)
-            if any(not _same(first,_stencil(atlas.faces[a.face_id],a.barycentric),0.) for a in resolved[1:]):
+            if max_transport_m is None and any(not _same(first,_stencil(atlas.faces[a.face_id],a.barycentric),0.) for a in resolved[1:]):
                 raise ValueError('RGB views do not share an identical material stencil')
             pixels=[v.pixels[i] for v in g.views]; errors=[v.pixel_error_px[i] for v in g.views]
             depths=[v.depth_bounds_m[i] for v in g.views]
-            out=triangulate_point(views,pixels,errors,depths,max_radius_m=max_point_radius_m)
+            offsets,transport=None,None
+            if max_transport_m is not None:
+                pairs=[stencil_transport(reference_vertices,faces,resolved[0],a,displacement_m=D) for a in resolved]
+                offsets,transport=map(np.asarray,zip(*pairs))
+                if np.any(np.linalg.norm(offsets,axis=1)+transport>max_transport_m):
+                    raise ValueError('material transport exceeds metric cap')
+            out=triangulate_point(views,pixels,errors,depths,max_radius_m=max_point_radius_m,
+                                  reference_offsets=offsets,transport_radii=transport)
+            if inspect_swept_visibility:
+                out['possible_other_occluders']=[swept_other_faces(vis,a,displacement_m=D)
+                                                  for vis,a in zip(views,resolved)]
             addresses.append(resolved); points.append(out['point_m']); radii.append(out['radius_m']); metrics.append(out)
         rows.append(ScanObservation(g.group_id,np.array([a[0].face_id for a in addresses]),
                     np.array([a[0].barycentric for a in addresses]),np.asarray(points),np.asarray(radii)))
