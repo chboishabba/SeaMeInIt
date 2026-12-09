@@ -19,6 +19,7 @@ from smii.body.multiview.identifiability import profile_shape_jacobian, profiled
 from smii.body.multiview.capture_remainder import skeleton_capture
 from smii.body.multiview.active_capture import CaptureBlock, rank_acquisitions
 from smii.body.multiview.surface_observability import skeletal_surface_modes, length_observation
+from smii.body.multiview.silhouette_support import support_observation, addressed_surface_rows
 from smii.pipelines.differential_fit import data_gradients, shape_mode_displacements
 from smii.pipelines.fit_from_images import _REPROJECTION_JOINT_INDEX
 
@@ -88,7 +89,7 @@ def capture_response(body, payload, *, max_rows=512, return_jacobians=False, ret
 
 
 def plan_capture_acquisition(plan, rest, basis, parents, mean_pose, modes,
-                             current, current_bound, shape_radius, *, shaped=None):
+                             current, current_bound, shape_radius, *, shaped=None, faces=None):
     """Compare explicitly calibrated hypothetical views and signed template spans."""
     targets = np.asarray(plan["vertex_ids"])
     tolerance = np.asarray(plan["tolerances"], dtype=float)
@@ -97,6 +98,7 @@ def plan_capture_acquisition(plan, rest, basis, parents, mean_pose, modes,
             or np.any(targets < 0) or np.any(targets >= len(modes))):
         raise ValueError("Invalid acquisition target vertex roster")
     candidates = {}
+    support_reports = {}
     for key, spec in plan["candidates"].items():
         if spec["kind"] == "skeletal_view":
             radii = np.asarray(spec["base_nuisance_radii"], dtype=float)
@@ -117,6 +119,26 @@ def plan_capture_acquisition(plan, rest, basis, parents, mean_pose, modes,
             free = np.repeat([rr > 0, rs > 0, rt > 0], [3*len(rest), 1, 2])
             candidates[key] = CaptureBlock(jac[:, :k], jac[:, k:][:, free],
                 spec["observation_radius"], 2*float(np.linalg.norm(radii)), rem)
+        elif spec["kind"] == "silhouette_support":
+            if shaped is None:
+                raise ValueError("Silhouette support needs complete template geometry")
+            support = support_observation(shaped, modes, spec["axes"],
+                                          base_shape_radius=shape_radius/2)
+            rows = support["rows"]
+            candidates[key] = CaptureBlock(rows, np.empty((len(rows), 0)),
+                spec["observation_radius"], 0., support["pairwise_remainder"])
+            support_reports[key] = {
+                "base_support": support["base_support"].tolist(),
+                "coordinate_remainder": support["coordinate_remainder"].tolist(),
+                "possible_support_counts": support["possible_support_counts"].tolist(),
+            }
+        elif spec["kind"] == "template_triangle_points":
+            if faces is None:
+                raise ValueError("Triangle observations need original template faces")
+            rows = addressed_surface_rows(modes, faces, spec["face_ids"],
+                                          spec["barycentric"], spec["axes"])
+            candidates[key] = CaptureBlock(rows, np.empty((len(rows), 0)),
+                spec["observation_radius"], 0., 0.)
         elif spec["kind"] == "template_distance":
             i, j = spec["vertices"]
             if (shaped is None or np.shape(shaped) != modes.shape[:2]
@@ -175,6 +197,7 @@ def plan_capture_acquisition(plan, rest, basis, parents, mean_pose, modes,
         "baseline_worst_ratio": before,
         "candidate_worst_ratios": worst,
         "selected": chosen,
+        "silhouette_support_diagnostics": support_reports,
     }
 
 
@@ -259,7 +282,8 @@ def analytic_capture_reference(body, payload, shaped, modes, provider_observatio
         current = CaptureBlock(jac[:, :k], jac[:, k:][:, free], obs,
                                2*float(np.linalg.norm([rr, rs, rt])), remainder)
         extra, report = plan_capture_acquisition(acquisition_plan, rest, basis, parents,
-            mean_pose, modes, current, bounds["vertex_bound"], 2*rb, shaped=shaped)
+            mean_pose, modes, current, bounds["vertex_bound"], 2*rb, shaped=shaped,
+            faces=np.asarray(model.faces))
         arrays.update(extra)
         metadata["acquisition"] = report
     return arrays, metadata
