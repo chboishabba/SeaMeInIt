@@ -65,7 +65,8 @@ def pulled_coordinate_bounds(Q, free, D, targets, row_groups, *, max_queries, ma
 
 
 def solve_regional(v,f,bound_rows,free,D,ridge,smooth,face_regions,*,normal_type,
-                   max_factor_entries,max_iterations,targets,max_queries):
+                   max_factor_entries,max_iterations,targets,max_queries,
+                   schur=False,max_block_dofs=384,max_qr_entries=5_000_000):
     """Compile constant-width face factors; solve shared sparse system.
 
     A feasible converged least-squares candidate avoids nonlinear iteration.
@@ -112,9 +113,29 @@ def solve_regional(v,f,bound_rows,free,D,ridge,smooth,face_regions,*,normal_type
     if not np.isfinite(A.data).all() or not np.isfinite(rhs).all() or not np.isfinite(Z).all() or not np.isfinite(z0).all(): raise ValueError('nonfinite regional system')
     scale=np.sqrt(np.asarray(A.power(2).sum(axis=0)).ravel())
     if not np.isfinite(scale).all() or np.any(scale<=0): raise ValueError('invalid regional column scale')
-    start=lsqr(A.multiply(1/scale).tocsr(),rhs,atol=1e-13,btol=1e-13,iter_lim=max_iterations)
-    if start[1] not in (0,1,2,4,5): raise ValueError('regional initialization unresolved')
-    x=start[0]/scale; guard=1-1e-8; BC=np.arange(k).reshape(-1,3)
+    scaled=A.multiply(1/scale).tocsr()
+    incident={int(j):set() for j in free}
+    for face,reg in zip(f,face_regions):
+        for j in face:
+            if int(j) in incident: incident[int(j)].add(int(reg))
+    separator=np.array([j for j,reg in incident.items() if len(reg)>1],dtype=int)
+    schur_info=None
+    if schur:
+        from .regional_schur import RegionalSchur
+        owner_ids={int(label):i for i,label in enumerate(np.unique(face_regions))}
+        owners=np.repeat([owner_ids[next(iter(incident[int(j)]))] if len(incident[int(j)])==1 else -1 for j in free],3)
+        factor=RegionalSchur(scaled,owners,max_block_dofs=max_block_dofs,max_qr_entries=max_qr_entries)
+        state=factor.solve_separator(rhs,max_iterations=max_iterations)
+        x,stationarity=state.full_readback(); x=x/scale
+        linear_iterations=state.iterations; linear_route='regional_schur_qr'
+        schur_info={'separator_dofs':len(factor.separator),'interior_blocks':len(factor.blocks),
+                    'qr_entries':factor.qr_entries,'relative_stationarity':stationarity,
+                    'reopened_blocks':state.reopened_blocks}
+    else:
+        start=lsqr(scaled,rhs,atol=1e-13,btol=1e-13,iter_lim=max_iterations)
+        if start[1] not in (0,1,2,4,5): raise ValueError('regional initialization unresolved')
+        x=start[0]/scale; linear_iterations=start[2]; linear_route='sparse_lsqr'
+    guard=1-1e-8; BC=np.arange(k).reshape(-1,3)
     # All normal cone polynomials use the same oriented original triangle.
     T=guard*np.eye(3)[None]-(np.eye(3)[None]-N[:,:,None]*N[:,None,:])/sin2[:,None,None]
     d2c=(np.cross(E.transpose(0,2,1)[:,:,None,:],F.transpose(0,2,1)[:,None,:,:])+np.cross(E.transpose(0,2,1)[:,None,:,:],F.transpose(0,2,1)[:,:,None,:]))/area[:,None,None,None]
@@ -140,7 +161,7 @@ def solve_regional(v,f,bound_rows,free,D,ridge,smooth,face_regions,*,normal_type
             a=np.broadcast_to(cols[:,:,None],block.shape); b=np.broadcast_to(cols[:,None,:],block.shape); keep=(a>=0)&(b>=0)&(block!=0)
             rr.append(a[keep]); cc.append(b[keep]); vv.append(block[keep])
         return sparse.csr_matrix((np.concatenate(vv),(np.concatenate(rr),np.concatenate(cc))),shape=(k,k))
-    iterations=0; route='sparse_lsqr'
+    iterations=0; route=linear_route
     if np.any(cons(x)<0):
         def fun(x):
             r=A@x-rhs; return float(r@r),2*(A.T@r)
@@ -156,9 +177,4 @@ def solve_regional(v,f,bound_rows,free,D,ridge,smooth,face_regions,*,normal_type
         x=sol.x; iterations=sol.nit; route='sparse_trust_constr'
     if not np.isfinite(x).all(): raise ValueError('nonfinite regional solution')
     bounds,paid=pulled_coordinate_bounds(Q,free,D,targets,row_groups,max_queries=max_queries,max_iterations=max_iterations)
-    incident={int(j):set() for j in free}
-    for face,reg in zip(f,face_regions):
-        for j in face:
-            if int(j) in incident: incident[int(j)].add(int(reg))
-    separator=np.array([j for j,reg in incident.items() if len(reg)>1],dtype=int)
-    return x,{'route':route,'iterations':iterations,'linear_iterations':start[2],'factor_nnz':int(A.nnz),'camera_factors':m,'normal_factors':nm,'region_count':len(np.unique(face_regions)),'separator_vertex_ids':separator,'coordinate_queries':paid,'coordinate_bounds':bounds,'pixel_row_rank':None,'combined_row_rank':None}
+    return x,{'route':route,'iterations':iterations,'linear_iterations':linear_iterations,'schur':schur_info,'factor_nnz':int(A.nnz),'camera_factors':m,'normal_factors':nm,'region_count':len(np.unique(face_regions)),'separator_vertex_ids':separator,'coordinate_queries':paid,'coordinate_bounds':bounds,'pixel_row_rank':None,'combined_row_rank':None}
