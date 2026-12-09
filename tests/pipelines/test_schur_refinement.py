@@ -131,3 +131,31 @@ def test_nested_active_normal_retains_constrained_solve():
     out=fit(v,f,atlas,[aa,a[1]],[bb,b[1]],face_regions=[0,1],regional_schur=True,parent_regions=[[0,0]],ridge_weight=1e5)
     assert out['regional']['route']=='sparse_trust_constr'
     assert .0099<out['training'][0]['normal_error_rad'][0]<=.01
+
+
+def test_compact_panel_direct_capture_and_original_gates():
+    v,f,atlas,truth,a,b,labels=grid_fixture(12)
+    policy=dict(face_regions=labels,regional_schur=True,parent_regions=hierarchy(12),
+                max_checks=2_000_000,max_iterations=3000)
+    original=fit(v,f,atlas,a,b,**policy)
+    resident=SchurCaptureResident()
+    compact=fit(v,f,atlas,a,b,separator_row_mode='panel',schur_resident=resident,**policy)
+    info=compact['regional']['schur']['refinement']
+    assert info['compress_panels'] and info['row_sizes'][-1]<info['row_sizes'][0]//2
+    np.testing.assert_allclose(compact['vertices_m'],original['vertices_m'],atol=1e-8)
+    assert compact['promotion']==0 and resident.generation==1
+    bad=b[0].pixels.copy(); bad[0,0]+=.5
+    previous=resident._snapshot
+    with pytest.raises(ValueError,match='pixel envelope'):
+        fit(v,f,atlas,a,[replace(b[0],pixels=bad),b[1]],separator_row_mode='panel',
+            schur_resident=resident,**policy)
+    assert resident._snapshot is previous and resident.generation==1
+
+
+def test_compact_panel_active_normal_retains_constrained_solve():
+    v,f,atlas,truth,n,a,b,na,nb=normal_fixture()
+    aa=replace(na,angular_radius_rad=np.array([.01])); bb=replace(nb,angular_radius_rad=np.array([.01]))
+    out=fit(v,f,atlas,[aa,a[1]],[bb,b[1]],face_regions=[0,1],regional_schur=True,
+            parent_regions=[[0,0]],separator_row_mode='panel',ridge_weight=1e5)
+    assert out['regional']['route']=='sparse_trust_constr'
+    assert .0099<out['training'][0]['normal_error_rad'][0]<=.01
