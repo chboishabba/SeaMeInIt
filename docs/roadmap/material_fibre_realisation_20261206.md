@@ -874,3 +874,112 @@ visibility uncertainty over the pose/shape domain, and integrate actual
 RGB-only surface reprojection with calibrated multi-view/metric evidence.
 Run actual captures and retain independent morphology acceptance. Real
 personal ROM, physics and manufacture remain independent open gates.
+
+
+## 2026-12-09 — calibrated RGB-only addressed surface inverse
+
+[RGB inverse](../../src/smii/pipelines/addressed_rgb.py) reuses the existing
+PartUVAtlas, PinholeVisibility, ScanObservation and addressed sparse fit.
+For a fixed calibrated undistorted pinhole camera, camera coordinates
+q=R X+t, positive camera-axis depth z, measured pixel p=(u,v), define
+L=[diag(fx,fy), (cx-u,cy-v)]. Exactly Lq=z(project(X)-p).
+Given positive pixel L2 radius eps and a declared z upper bound Z,
+||Lq|| <= eps Z. Divide each two-row block by eps Z, stack m blocks
+as A X-y (implemented relative to first camera centre for conditioning).
+Each feasible point has squared residual <=m. Full-rank least squares
+centre xhat has orthogonal residual, hence
+||A(X-xhat)||^2 <= m-||A xhat-y||^2 <= m.
+The implementation retains the looser sqrt(m)/sigma_i principal radii
+to avoid subtractive cancellation near the boundary, and the largest
+as a conservative Euclidean radius. This is exact real-arithmetic
+majorization with an ordinary floating SVD implementation, not a
+validated interval certificate or a Gaussian confidence ellipsoid.
+Rank-deficient/over-budget estimates are rejected; a centre that fails
+the original pixel/depth constraints is also rejected, even if another
+feasible point might exist. No optimal triangulator is claimed.
+
+UVRGBView carries capture ID, fixed camera, parts, UV, pixels, positive
+per-point pixel L2 error, positive finite per-point camera-z interval,
+reference reprojection tolerance. UVRGBGroup carries a group ID and 2–64
+views; rows (1–4096) in each view must resolve to identical global
+material stencils. Exact equality of the floating weights is a deliberate
+conservative restriction; no nearest UV match or free detector error.
+An actual resampled common-address observation or an explicitly bounded
+correspondence transport is needed for real detections. All views must
+observe the same declared pose in a metric frame. Training and holdout
+groups and all underlying capture IDs must be distinct; this is not
+proof of statistical independence or actual calibrated provenance.
+Reference visibility and reprojection are checked, each point is
+triangulated, then group metric centres and conservative radii feed the
+existing sparse ScanObservation fitter. Every original camera pixel
+and depth constraint is rechecked on the fitted surface, along with
+fitted-mesh visibility. This is essential because the metric outer
+sphere need not be contained in the original intersection of pixel cones.
+Reference and fitted full-face checks and UV lookup are charged to
+max_checks. The existing deformation/holdout gates and unobserved roster
+remain; no promotion. Output retains the per-point ellipsoid and source
+atlas/capture IDs. The radius is about addressed points, not a per-vertex
+anatomical uncertainty certificate.
+
+Calibration, correspondence and segmentation error must be bounded
+externally so the *nominal* camera projection of the actual common
+material point satisfies the declared pixel/depth envelopes. Depth bounds
+are an input domain, not measured sensor depths. No automatic detector,
+camera calibration, cross-pose or SMPL/SMPL-X correspondence, real
+visibility over a shape domain, or capture product authorization.
+
+```plantuml
+@startuml
+skinparam monochrome true
+rectangle "Calibrated RGB + common material address" as R
+rectangle "Original perspective pixel/depth domain" as P
+rectangle "Depth-cleared weighted linear constraints" as A
+rectangle "SVD point uncertainty / rank and metric gate" as S
+rectangle "Existing addressed sparse scan + holdout" as F
+rectangle "Original pixel/depth and fitted visibility gate" as V
+R --> P
+P --> A
+A --> S
+S --> F
+F --> V
+P --> V : retain original constraints
+@enduml
+```
+
+Local testing: 13 passed in .36 s (5 new RGB + 8 addressed-capture tests),
+and prior 20 acquisition tests reran in .90 s. 200 seeded noisy three-view
+truths satisfy their computed outer ellipsoids; same-centre rank refusal,
+narrow-baseline metric refusal, inconsistent depth/pixels, unequal UV
+stencils, duplicate groups, aggregate work refusal and actual fitted
+pixel gate exercised. At ridge_weight=1e4 the existing metric fitter
+accepts but original pixel gate rejects; an initial 1e5 fixture failed
+earlier at metric residual and was corrected to exercise the intended
+gate. Synthetic cameras with f=800px, point depth 2m, pixel radius .5px,
+depth upper bound 2.2m: 3cm baseline radius 183.7276709mm; 10cm 55.0859240mm;
+30cm 18.3621181mm; 60cm 9.2250740mm. In a distinct noiseless four-camera
+fixture, recover 6/9/12mm displacement with unobserved fourth vertex
+fixed; heldout max residual 4.34108394e-9m; per-point radii 2.21–3.72mm.
+No claim of sensor accuracy. Visualization generated and inspected.
+Exact local/remote blob hashes: addressed_rgb
+7cbd2c0cd0fba3094a1e47ea094e6ae6b9545c18; tests
+61ab948225bd3fb8a621708a8967507c236881d1; prior addressed_capture
+ec9229ebca7fc391da8413266595b32f314c6eb6; prior addressed_scan
+d2d2a0fd189bc3772af20f1b9147f885a9cd2097. Isolated package includes
+extracted existing material chart/geometry functions, not full checkout.
+No licensed asset, actual detector, full installed suite, Agda kernel,
+native morphology, actual ROM or manufacture run; no CI.
+
+Prior art: Richard Hartley and Peter Sturm, Triangulation (1997),
+Computer Vision and Image Understanding 68(2):146–157,
+DOI 10.1006/cviu.1997.0547. The bounded-error envelope and material
+weld here are distinct from optimal reprojection error estimation.
+DASHI existing differential transport owner gains finite denominator
+clearing, monotone depth-scaled error and squared camera budgets,
+stacked finite camera budget, single-ray collision and nonzero baseline
+cleared ratio witness. Source written, kernel not checked.
+
+Next: address detector UV jitter via an explicit material-stencil
+transport radius over a declared displacement domain rather than
+tolerance-based identification. Then consume actual calibrated same-pose
+RGB views with the real atlas/cross-carrier map and independent morphology
+acceptance. Retain body/ROM/garment separation and all physical gates.
