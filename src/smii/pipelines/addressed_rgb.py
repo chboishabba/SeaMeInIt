@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import numpy as np
 from .addressed_capture import PinholeVisibility, _same, _stencil
 from .addressed_scan import ScanObservation, fit_addressed_scan
-from .capture_transport import stencil_transport, swept_other_faces
+from .capture_transport import stencil_transport, swept_visibility_status
 
 
 def _check_point(point, vis, pixel, error, depths):
@@ -177,8 +177,10 @@ def fit_uv_rgb_scan(reference_vertices, faces, atlas, training, holdout, *,
             out=triangulate_point(views,pixels,errors,depths,max_radius_m=max_point_radius_m,
                                   reference_offsets=offsets,transport_radii=transport)
             if inspect_swept_visibility:
-                out['possible_other_occluders']=[swept_other_faces(vis,a,displacement_m=D)
-                                                  for vis,a in zip(views,resolved)]
+                sweep=[swept_visibility_status(vis,a,displacement_m=D)
+                       for vis,a in zip(views,resolved)]
+                out['possible_other_occluders']=[row['possible_other_occluders'] for row in sweep]
+                out['swept_visibility']=sweep
             addresses.append(resolved); points.append(out['point_m']); radii.append(out['radius_m']); metrics.append(out)
         rows.append(ScanObservation(g.group_id,np.array([a[0].face_id for a in addresses]),
                     np.array([a[0].barycentric for a in addresses]),np.asarray(points),np.asarray(radii)))
@@ -194,7 +196,7 @@ def fit_uv_rgb_scan(reference_vertices, faces, atlas, training, holdout, *,
     result.update(atlas_carrier_id=atlas.carrier_id,atlas_sha256=getattr(atlas,'atlas_sha256',None),
                   triangulation=bound_records,group_ids=ids,capture_ids=captures,visibility_checks=cost,
                   material_transport_cap_m=max_transport_m,
-                  swept_visibility_scope=('other-face candidate filter; no uniform visibility authorization'
+                  swept_visibility_scope=('conditional geometric clearance; numerical, not interval-certified'
                                           if inspect_swept_visibility else None),
                   claim='conditional addressed RGB scan candidate; unobserved geometry remains prior; no authorization')
     return result
