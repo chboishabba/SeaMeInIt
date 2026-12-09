@@ -216,3 +216,61 @@ def bind_depth_capture(atlas, visibility, capture_id, parts, uv, pixels, depths,
     return dict(capture_id=capture_id,face_ids=np.array([a.face_id for a in addresses]),
                 barycentric=np.array([a.barycentric for a in addresses]),
                 points_m=visibility.scan_points(x,z),error_m=e.astype(float))
+
+
+def load_densepose_atlas(path, vertices, faces, *, expected_carrier_id, expected_atlas_sha256,
+                         max_bytes=16*1024*1024):
+    """Load the original DensePose SMPL UV_Processed.mat chart table.
+
+    Guler, Neverova, Kokkinos, DensePose: Dense Human Pose Estimation in
+    the Wild (CVPR 2018), DOI 10.1109/CVPR.2018.00762. Schema follows
+    detectron/utils/densepose_methods.py; unlike its historical lookup,
+    this adapter never snaps an out-of-chart UV to a nearby vertex.
+    """
+    import io
+    from scipy.io import loadmat
+    from ..meshing.material_atlas import MaterialChart
+    v,f = _carrier(vertices, faces)
+    if carrier_id(v,f) != expected_carrier_id:
+        raise ValueError('atlas carrier mismatch')
+    if type(max_bytes) is not int or max_bytes < 1:
+        raise ValueError('invalid atlas byte budget')
+    with open(path,'rb') as stream:
+        raw = stream.read(max_bytes+1)
+    digest = hashlib.sha256(raw).hexdigest()
+    if len(raw)>max_bytes or digest!=expected_atlas_sha256:
+        raise ValueError('atlas byte budget or hash mismatch')
+    keys = ('All_Faces','All_FaceIndices','All_vertices','All_U_norm','All_V_norm')
+    mat = loadmat(io.BytesIO(raw),variable_names=keys)
+    def ints(key):
+        a=np.asarray(mat[key])
+        if (a.dtype.kind not in 'iuf' or not np.isfinite(a).all()
+                or np.any(a!=np.floor(a)) or np.any(a<1) or np.any(a>2**31-1)):
+            raise ValueError('invalid one-based DensePose indices')
+        return a.astype(np.int64)
+    uf,parts,source=ints(keys[0])-1,ints(keys[1]).reshape(-1),ints(keys[2]).reshape(-1)-1
+    uv=np.column_stack([np.asarray(mat[key],dtype=float).reshape(-1) for key in keys[3:]])
+    if (uf.ndim!=2 or uf.shape[1]!=3 or not len(uf) or len(parts)!=len(uf)
+            or np.any(parts>24) or len(source)!=len(uv) or np.any(source>=len(v))
+            or np.any(uf>=len(uv)) or not np.isfinite(uv).all() or np.any(uv<0) or np.any(uv>1)):
+        raise ValueError('invalid DensePose UV table')
+    # A UV seam duplicates chart vertices, not material vertices. Match
+    # every row by its material corner identities, not by face position.
+    lookup={}
+    for i,row in enumerate(f):
+        key=tuple(sorted(map(int,row)))
+        if key in lookup:
+            raise ValueError('duplicate unordered source face')
+        lookup[key]=i
+    charts=[]; covered=set()
+    for row in uf:
+        corners=tuple(map(int,source[row])); fid=lookup.get(tuple(sorted(corners)))
+        if fid is None:
+            raise ValueError('DensePose face absent from declared source carrier')
+        charts.append(MaterialChart(expected_carrier_id,fid,corners,uv[row]))
+        covered.add(fid)
+    atlas=PartUVAtlas(v,f,charts,parts,expected_carrier_id=expected_carrier_id)
+    atlas.atlas_sha256=digest
+    atlas.unmapped_face_ids=np.asarray(sorted(set(range(len(f)))-covered),dtype=int)
+    atlas.unmapped_face_ids.setflags(write=False)
+    return atlas
