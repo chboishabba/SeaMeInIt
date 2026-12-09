@@ -95,3 +95,45 @@ def addressed_surface_rows(modes, faces, face_ids, barycentric, axes):
     # Normalize accepted rounding error, making the address affine.
     w = w/w.sum(axis=1,keepdims=True)
     return np.einsum('vc,vi,vick->vk', a, w, b[f[ids]])
+
+
+def calibrated_mask_observation(vertices, modes, mask, plane, scale, shift, axes,
+                                *, base_shape_radius, support_error):
+    """Bind a measured mask to a fixed orthographic template-frame support.
+
+    Pixel projection is scale * plane @ x + shift. support_error is an
+    externally justified L2 residual radius in template units for EACH
+    admissible candidate relative to this measured mask. It must cover
+    segmentation, rasterization and any residual calibration errors.
+    The base is required to fit that observation before ranking acquisitions.
+    """
+    p, t = np.asarray(plane, dtype=float), np.asarray(shift, dtype=float)
+    a = _unit_axes(axes, 2)
+    s, err = float(scale), float(support_error)
+    if (p.shape != (2,3) or t.shape != (2,) or not np.isfinite(p).all()
+            or not np.isfinite(t).all() or not np.isfinite([s,err]).all()
+            or s <= 0 or err < 0 or not np.allclose(p@p.T,np.eye(2),rtol=0,atol=1e-8)):
+        raise ValueError('invalid fixed orthographic mask calibration')
+    result = support_observation(vertices, modes, a@p, base_shape_radius=base_shape_radius)
+    measured = (mask_support(mask,a)-a@t)/s
+    residual = float(np.linalg.norm(result['base_support']-measured))
+    if not np.isfinite(residual) or residual > err:
+        raise ValueError('base surface outside declared measured-mask tolerance')
+    return {**result, 'measured_support': measured, 'base_residual': residual,
+            'observation_radius': 2*err}
+
+
+def segmentation_bounds(segmentation):
+    """Uncalibrated mask bbox for stream quality, never a body certificate."""
+    if segmentation is None:
+        return None
+    scores = np.asarray(segmentation)
+    if (scores.ndim != 2 or min(scores.shape) < 3 or not np.isfinite(scores).all()
+            or np.any(scores < 0) or np.any(scores > 1)):
+        return None
+    try:
+        right, left, bottom, top = mask_support(scores >= .5, [[1,0],[-1,0],[0,1],[0,-1]])
+    except ValueError:
+        return None
+    h,w = scores.shape
+    return (np.array([-left,-top,right,bottom])+.5)/np.array([w,h,w,h])
