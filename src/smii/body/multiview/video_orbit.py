@@ -16,6 +16,7 @@ from .angular_reservoir import (
     StreamObservation,
 )
 from .identifiability import analyze_identifiability
+from .silhouette_support import segmentation_bounds
 from .synthetic_rig import build_circular_rig
 from .yaw_tracker import CircularYawTracker
 
@@ -40,6 +41,7 @@ class StreamConfig:
     reservoir_bins: int = 8
     min_quality: float = 0.50
     max_yaw_uncertainty_rad: float = 0.25
+    enable_segmentation: bool = False
 
 
 @dataclass(frozen=True)
@@ -85,7 +87,7 @@ class LandmarkExtractor(Protocol):
 class MediaPipeLandmarkExtractor:
     """Extracts MediaPipe pose landmarks and updates the circular yaw tracker online."""
 
-    def __init__(self, yaw_tracker: CircularYawTracker | None = None) -> None:
+    def __init__(self, yaw_tracker: CircularYawTracker | None = None, *, enable_segmentation: bool = False) -> None:
         try:
             import mediapipe as mp
 
@@ -94,7 +96,7 @@ class MediaPipeLandmarkExtractor:
                 static_image_mode=False,
                 model_complexity=1,
                 smooth_landmarks=True,
-                enable_segmentation=False,
+                enable_segmentation=enable_segmentation,
                 min_detection_confidence=0.5,
                 min_tracking_confidence=0.5,
             )
@@ -144,22 +146,15 @@ class MediaPipeLandmarkExtractor:
         meas = self.yaw_tracker.estimate_yaw_from_landmarks(lms_3d, visibility)
         yaw_state = self.yaw_tracker.update(meas, timestamp_s=timestamp_s, frame_index=frame_index)
 
-        # Compute silhouette bounds
-        sil_bounds = np.array(
-            [
-                np.min(lms_2d[:, 0]),
-                np.min(lms_2d[:, 1]),
-                np.max(lms_2d[:, 0]),
-                np.max(lms_2d[:, 1]),
-            ],
-            dtype=np.float64,
-        )
+        # Only a real foreground mask can supply silhouette bounds.
+        # Landmark extrema are not independent surface observations.
+        sil_bounds = segmentation_bounds(getattr(results, "segmentation_mask", None))
 
         quality = AngularReservoir.compute_quality(
             lms_3d,
             visibility,
             yaw_state.uncertainty_rad,
-            has_silhouette=True,
+            has_silhouette=sil_bounds is not None,
         )
 
         return StreamObservation(
@@ -189,7 +184,7 @@ class VideoOrbitStreamer:
         extractor: LandmarkExtractor | None = None,
     ) -> None:
         self.config = config or StreamConfig()
-        self.extractor = extractor or MediaPipeLandmarkExtractor()
+        self.extractor = extractor or MediaPipeLandmarkExtractor(enable_segmentation=self.config.enable_segmentation)
         self.reservoir = AngularReservoir(
             AngularReservoirConfig(
                 bins=self.config.reservoir_bins,
