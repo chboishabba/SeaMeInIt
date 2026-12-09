@@ -233,7 +233,60 @@ def profile_shape_jacobian(
     }
 
 
+
+def profiled_vertex_bounds(
+    shape_jacobian, nuisance_jacobian, shape_modes, *,
+    observation_radius, shape_radius, nuisance_radius, observation_remainder_radius,
+    rank_relative_threshold=1e-10,
+):
+    """Bound each vertex's shape-only displacement for a pair of candidates.
+
+    All radii use Euclidean norms in the declared weighted observation and
+    parameter coordinates. The remainder bounds the error of the *difference*
+    linearization. Shape modes are the actual linear template displacement
+    map (V, 3, K); this is not a posed-mesh or anatomical acceptance bound.
+    Floating SVD is numerical evidence, not an interval-arithmetic certificate.
+    """
+    j = np.asarray(shape_jacobian, dtype=float)
+    n = np.asarray(nuisance_jacobian, dtype=float)
+    q = np.asarray(shape_modes, dtype=float)
+    radii = np.asarray([observation_radius, shape_radius, nuisance_radius,
+                        observation_remainder_radius], dtype=float)
+    if radii.shape != (4,) or not np.isfinite(radii).all() or np.any(radii < 0):
+        raise ValueError("explicit finite nonnegative pairwise radii required")
+    profiled, spectrum = profile_shape_jacobian(
+        j, n, rank_relative_threshold=rank_relative_threshold)
+    if (q.ndim != 3 or q.shape[1:] != (3, j.shape[1]) or not len(q)
+            or not np.isfinite(q).all()):
+        raise ValueError("invalid linear template vertex modes")
+    _, s, vt = np.linalg.svd(profiled, full_matrices=profiled.shape[0] < profiled.shape[1])
+    rank = spectrum["profiled_shape_rank"]
+    budget = float(radii[0] + radii[3]
+                   + spectrum["omitted_nuisance_operator_norm"] * radii[2])
+    visible = q @ vt[:rank].T
+    hidden = q @ vt[rank:].T
+
+    def gain(a):
+        return np.linalg.svd(a, compute_uv=False)[:, 0] if a.shape[-1] else np.zeros(len(q))
+
+    resolved_gain = gain(visible / s[:rank])
+    unresolved_gain = gain(hidden)
+    unconditional = gain(q) * radii[1]
+    bound = np.minimum(unconditional, resolved_gain * budget + unresolved_gain * radii[1])
+    if not np.isfinite(bound).all() or not np.isfinite(budget):
+        raise ValueError("nonfinite profiled vertex bound")
+    return {
+        "vertex_bound": bound,
+        "resolved_gain": resolved_gain,
+        "unresolved_gain": unresolved_gain,
+        "unconditional_bound": unconditional,
+        "profiled_observation_radius": budget,
+        "spectrum": spectrum,
+    }
+
+
 __all__ = [
+    "profiled_vertex_bounds",
     "profile_shape_jacobian",
     "linear_consumer_uncertainty",
     "IdentifiabilitySpectrum",
