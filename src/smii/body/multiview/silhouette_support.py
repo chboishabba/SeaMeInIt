@@ -67,9 +67,13 @@ def mask_support(mask, axes):
         raise ValueError('expected nonempty boolean foreground mask')
     if m[0].any() or m[-1].any() or m[:,0].any() or m[:,-1].any():
         raise ValueError('foreground touches image boundary')
-    y, x = np.nonzero(m)
-    pts = np.column_stack((x,y))
-    return np.asarray([np.max(pts@u)+.5*np.abs(u).sum() for u in a])
+    # A linear functional reaches its row maximum at the left or right
+    # occupied cell. Retain O(height) row extrema, not every foreground pixel.
+    y = np.flatnonzero(m.any(axis=1))
+    left = m.argmax(axis=1)[y]
+    right = (m.shape[1]-1-m[:, ::-1].argmax(axis=1))[y]
+    return np.asarray([np.max(u[0]*(right if u[0]>=0 else left)+u[1]*y)
+                       +.5*np.abs(u).sum() for u in a])
 
 
 def addressed_surface_rows(modes, faces, face_ids, barycentric, axes):
