@@ -19,6 +19,8 @@ def test_signed_stencil_bound_is_sharp_and_shared_edge_zero():
     a,b=Address(0,np.array([0.,.5,.5])),Address(1,np.array([.5,0.,.5]))
     offset,r=stencil_transport(v,f,a,b,displacement_m=D)
     assert not offset.any() and r==0.
+    with pytest.raises(ValueError,match='ordered material face'):
+        stencil_transport(v,np.array([[-1,1,2],[1,3,2]]),a,b,displacement_m=D)
 
 
 def test_transported_ellipsoids_contain_perturbed_material_points():
@@ -79,6 +81,15 @@ def test_swept_visibility_oracle_and_new_occluder():
     x=v.copy(); x[:3,0]+=.08; x[3:6,0]-=.08
     p=a.barycentric@x[f[0]]; t=ray_hit(x[f[1]],p/p[2]); assert t is not None and t<p[2]
     assert 1 in keep and checked==9300
+    # Force a second random cohort into the newly occluding region without
+    # exceeding the same displacement ball. This exercises actual hits.
+    for _ in range(100):
+        jitter=rng.normal(size=v.shape); jitter*=.005/np.linalg.norm(jitter,axis=1,keepdims=True)
+        x=v+jitter; x[:3,0]+=.075; x[3:6,0]-=.075
+        p=a.barycentric@x[f[0]]; ray=p/p[2]
+        t=ray_hit(x[f[1]],ray)
+        assert t is not None and t<p[2] and 1 in keep
+
     assert 1 not in set(swept_other_faces(vis,a,displacement_m=0.))
 
 
