@@ -753,3 +753,124 @@ majorization, common-interval difference, switching and interior collision
 proof source. Next P0: real registered scan/DensePose material address
 acquisition, calibrated pose/visibility and measured per-consumer domains,
 actual loaded-model validation and independent morphology acceptance.
+
+
+## 2026-12-09 — addressed UV-depth capture and perspective visibility
+
+Recovered owners: [material atlas](../../src/smii/meshing/material_atlas.py)
+and [addressed sparse scan fit](../../src/smii/pipelines/addressed_scan.py).
+The latter already requires distinct training/held-out capture IDs, held-out
+support of moved vertices, measured residual budgets, deformation stretch
+and orientation limits. The new route consumes it rather than extending the
+legacy sphere ICP diagnostic. Same registered pose/frame is an input
+requirement, not automatically inferred.
+
+[Addressed capture](../../src/smii/pipelines/addressed_capture.py) binds
+part-indexed UV triangles to the exact reference geometry and ordered
+incidence using the existing material carrier SHA-256 convention and
+MaterialChart source corner identities. Resolve a UV by inverse affine
+triangle coordinates within its part; no nearest-vertex fallback. Multiple
+matches are admitted only when their global vertex stencils agree within
+the numerical tolerance. A shared edge can glue; coincident geometry with
+different material stencils cannot. Chart conditioning, out-of-domain and
+bounded-work refusal are explicit. Numerical tolerance is not a bound on
+detector correspondence error.
+
+The original DensePose UV_Processed.mat loader reads All_Faces,
+All_FaceIndices, All_vertices, All_U_norm and All_V_norm, validates
+one-based indices and unit UVs, maps duplicate chart vertices to their
+source material vertices, then matches material face corner sets to the
+declared original carrier (reordering weights to its actual ordered
+corners). It requires supplied reference carrier and file SHA-256, reports
+unmapped faces, refuses missing or ambiguous source faces, and never
+assumes SMPL-to-SMPL-X correspondence. Local MAT fixtures were exercised,
+not the real licensed/official atlas. The loader is for trusted locally
+provisioned data; hashes establish identity, not truth of calibration.
+
+For calibrated undistorted pinhole camera and positive camera-axis depth
+of the entire reference mesh, project the material point and check image
+bounds and observed pixel residual. Reopen the predicted point's ray
+against every face (projected AABB broad phase). Given screen barycentric
+weights alpha_i and positive z_i, material weights are
+(alpha_i/z_i)/sum_j(alpha_j/z_j). Camera z at that ray hit is
+1/sum_j(alpha_j/z_j). Reject closer intersections, distinct equal-depth
+stencils, relevant grazing ambiguity and near-plane crossings. Camera
+orthogonal map may have either handedness as explicitly supplied; no
+orientation inference. This is ordinary floating-point reference-pose
+visibility at the predicted pixel, not visibility over the admissible
+pose/error domain or an assertion that the actual measured pixel and
+predicted ray have identical visibility. Distortion must be removed
+externally. No rasterized or whole-mesh collision guarantee.
+
+Metric scan point comes from the observed pixel and supplied camera-axis
+z depth (not Euclidean ray range). UV alone does not provide metric depth.
+UVDepthCapture holds capture ID, calibrated camera, part/UV coordinates,
+pixels, depths in metres, supplied per-point error in metres and pixel
+tolerance. fit_uv_depth_scan accepts the reference posed vertices and
+ordered faces, atlas, training and holdout, explicit max_checks_per_capture
+and the existing addressed_scan fit policy. It reuses ScanObservation and
+fit_addressed_scan, then rechecks both captures' visibility and reprojection
+against the fitted mesh. Reference and fitted full-face checks plus UV
+lookup are charged to the per-capture budget. Result retains atlas carrier,
+optional MAT hash and unmapped faces, fitted reprojection readback, existing
+unobserved vertex roster and promotion=0. IDs distinguish captures but
+cannot independently establish acquisition provenance or statistical
+independence. No detector inference, image-only fitting or external
+occluder estimation is implemented.
+
+```plantuml
+@startuml
+skinparam monochrome true
+rectangle "Supplied DensePose part UV + carrier hash" as U
+rectangle "Original MaterialChart face/corner stencil" as M
+rectangle "Complete reference mesh / calibrated camera" as V
+rectangle "Measured pixel + metric camera z + error" as D
+rectangle "Existing ScanObservation" as S
+rectangle "Existing addressed scan fit + independent holdout" as F
+rectangle "Fitted mesh visibility and reprojection recheck" as R
+U --> M : invert chart; glue only equal stencil
+M --> V : reopen reference ray
+V --> S : visible and reprojection consistent
+D --> S : calibrated unprojection
+S --> F
+F --> R
+R ..> F : refuse if new occlusion
+@enduml
+```
+
+Numerical evidence: eight focused tests passed in .34 s; 20 earlier capture
+tests rerun in .89 s. Includes 100 randomized perspective readbacks,
+shared-edge and UV seam duplicate gluing, unrelated overlap/occlusion/
+equal-depth refusal, near-plane and incidence refusal, source hash and
+incompatible MAT table rejection, aggregate budget refusal. The existing
+sparse fit recovered controlled displacements 6, 9, 12 mm, left vertex 3
+unchanged, held-out maximum error 3.15e-9 mm and fitted reprojection maxima
+5.39e-11 and 3.39e-11 pixels, in noiseless synthetic geometry only. An
+actual sparse-fit adversarial fixture creating a new occluder is refused
+by fitted visibility. Exact local/remote blobs: addressed_capture
+ec9229ebca7fc391da8413266595b32f314c6eb6, addressed_scan
+d2d2a0fd189bc3772af20f1b9147f885a9cd2097, tests
+6906c6577372ef1fbc908e84758c39b22635b351. The isolated package uses the
+exact full two implementation blobs, extracted existing MaterialChart
+and material_geometry functions; earlier regression harness is the
+previous isolated suite. No complete repository checkout, installed
+package, actual subject, licensed SMPL-X assets, official MAT file,
+full-suite or Agda kernel run. GitHub PRs remain drafts; no CI.
+Visual proof generated and inspected locally; no binary committed.
+
+Prior art: Riza Alp Guler, Natalia Neverova, Iasonas Kokkinos, DensePose:
+Dense Human Pose Estimation in the Wild, CVPR 2018, DOI
+10.1109/CVPR.2018.00762. Original code schema:
+https://github.com/facebookresearch/DensePose/blob/main/detectron/utils/densepose_methods.py
+(historical nearest-vertex fallback intentionally not adopted).
+DASHI's existing SeaMeInItMaterialFibreExact owner now proves shared-edge
+homogeneous coordinate gluing, coincident-face non-descent and three-weight
+perspective reopening with a common cleared depth denominator. No real
+division, visibility or interval theorem claimed by the finite Nat proof.
+
+Next P0: obtain and validate the real atlas and explicit SMPL/SMPL-X
+transfer (or model-native correspondence), bound UV correspondence and
+visibility uncertainty over the pose/shape domain, and integrate actual
+RGB-only surface reprojection with calibrated multi-view/metric evidence.
+Run actual captures and retain independent morphology acceptance. Real
+personal ROM, physics and manufacture remain independent open gates.
