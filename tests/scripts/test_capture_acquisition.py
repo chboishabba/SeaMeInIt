@@ -65,3 +65,30 @@ def test_surface_candidates_and_address_validation():
     plan['candidates']['depth_point']['axes']=[[0.,0.,2.]]
     with pytest.raises(ValueError,match='point projections'):
         plan_capture_acquisition(plan,*args,shaped=shaped)
+
+
+def test_mask_acquisition_and_triangle_planner(tmp_path):
+    import hashlib
+    import json
+    from scripts.diagnose_capture_geometry import load_acquisition_plan
+    mask=np.zeros((8,9),dtype=bool); mask[2:5,3:7]=True
+    np.save(tmp_path/'mask.npy',mask)
+    shaped=np.array([[2.5,1.5,0.],[6.5,1.5,0.],[6.5,4.5,0.],[2.5,4.5,0.],[4.5,3.,0.]])
+    modes=np.zeros((5,3,2)); modes[:4,0,0]=1.; modes[4,2,1]=1.
+    current=CaptureBlock(np.zeros((1,2)),np.empty((1,0)),.01,0.,0.)
+    plan=dict(vertex_ids=[0,4],tolerances=[.02,.02],radius_floor=1e-8,max_certificates=512,
+        acquired_masks={'front':dict(file='mask.npy',plane=[[1,0,0],[0,1,0]],scale=1.,shift=[0.,0.],axes=[[1,0],[-1,0],[0,1],[0,-1]],support_error=.001)},
+        candidates={'outline':dict(kind='silhouette_support',axes=[[1,0,0]],observation_radius=.001),
+                    'interior':dict(kind='template_triangle_points',face_ids=[0],barycentric=[[0,0,1]],axes=[[0,0,1]],observation_radius=.001)})
+    path=tmp_path/'plan.json'; path.write_text(json.dumps(plan))
+    loaded=load_acquisition_plan(path)
+    args=(None,None,None,None,modes,current,np.full(5,.2),.2)
+    arrays,report=plan_capture_acquisition(loaded,*args,shaped=shaped,faces=[[0,1,4]])
+    assert report['selected']=='interior'
+    assert arrays['acquisition_baseline'][0]<.02
+    assert arrays['acquisition_baseline'][1]==pytest.approx(.2)
+    assert report['candidate_worst_ratios']['interior']<1.
+    assert report['candidate_worst_ratios']['outline']==pytest.approx(10.)
+    assert report['acquired_mask_diagnostics']['front']['mask_sha256']==hashlib.sha256((tmp_path/'mask.npy').read_bytes()).hexdigest()
+    with pytest.raises(ValueError,match='outside'):
+        plan_capture_acquisition(loaded,*args,shaped=shaped+1,faces=[[0,1,4]])
