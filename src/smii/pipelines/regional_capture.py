@@ -67,7 +67,8 @@ def pulled_coordinate_bounds(Q, free, D, targets, row_groups, *, max_queries, ma
 def solve_regional(v,f,bound_rows,free,D,ridge,smooth,face_regions,*,normal_type,
                    max_factor_entries,max_iterations,targets,max_queries,
                    schur=False,max_block_dofs=384,max_qr_entries=5_000_000,schur_resident=None, parent_regions=(),
-                   max_projected_entries=5_000_000, initializer_tolerance_m=None,max_local_separator_dofs=81):
+                   max_projected_entries=5_000_000, initializer_tolerance_m=None,max_local_separator_dofs=81,
+                   separator_row_mode='projected'):
     """Compile constant-width face factors; solve shared sparse system.
 
     A feasible converged least-squares candidate avoids nonlinear iteration.
@@ -150,7 +151,8 @@ def solve_regional(v,f,bound_rows,free,D,ridge,smooth,face_regions,*,normal_type
                 if state is not None: return state
             if levels:
                 return nested_separator(factor,rhs,levels,initial=initial,max_iterations=max_iterations,
-                    max_block_dofs=max_block_dofs,max_qr_entries=max_qr_entries,max_projected_entries=max_projected_entries,previous=previous)
+                    max_block_dofs=max_block_dofs,max_qr_entries=max_qr_entries,max_projected_entries=max_projected_entries,previous=previous,
+                    compact_rows=separator_row_mode!='projected',compress_panels=separator_row_mode=='panel')
             return factor.solve_separator(rhs,max_iterations=max_iterations,initial_separator=initial)
         custom=solve if levels or initializer_tolerance_m is not None else None
         warm=False
