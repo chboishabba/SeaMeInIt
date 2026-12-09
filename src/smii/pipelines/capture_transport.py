@@ -13,15 +13,19 @@ def stencil_transport(vertices, faces, anchor, observed, *, displacement_m):
     bounded by displacement_m in Euclidean norm. No correspondence inferred.
     """
     v,f=np.asarray(vertices,dtype=float),np.asarray(faces)
-    if not np.isfinite(displacement_m) or displacement_m<0:
+    if (v.ndim!=2 or v.shape[1]!=3 or f.ndim!=2 or f.shape[1]!=3
+            or f.dtype.kind not in 'iu' or not np.isfinite(displacement_m) or displacement_m<0):
         raise ValueError('invalid displacement domain')
     st=[]
     for a in (anchor,observed):
         w=np.asarray(a.barycentric,dtype=float)
-        if (not 0<=a.face_id<len(f) or w.shape!=(3,) or not np.isfinite(w).all()
+        if (not isinstance(a.face_id,(int,np.integer)) or not 0<=a.face_id<len(f) or w.shape!=(3,) or not np.isfinite(w).all()
                 or np.any(w<0) or not np.isclose(w.sum(),1.,rtol=0,atol=1e-12)):
             raise ValueError('invalid material stencil')
-        st.append(_stencil(f[a.face_id],w))
+        corners=f[a.face_id]
+        if np.any(corners<0) or np.any(corners>=len(v)) or len(set(corners))!=3:
+            raise ValueError('invalid ordered material face')
+        st.append(_stencil(corners,w))
     ids=sorted(st[0].keys()|st[1].keys())
     diff=np.array([st[1].get(i,0.)-st[0].get(i,0.) for i in ids])
     offset=diff@v[ids]
@@ -48,7 +52,8 @@ def swept_other_faces(vis,address,*,displacement_m,slack=1e-10):
     # Per camera coordinate perturbation is bounded by row norm times D.
     delta=D*np.linalg.norm(vis.R,axis=1)
     t=w@vis.cam[vis.faces[address.face_id]]
-    lo,hi=t-delta,t+delta
+    target_delta=delta*w.sum()
+    lo,hi=t-target_delta,t+target_delta
     if lo[2]<=slack:
         raise ValueError('target swept depth reaches near plane')
     corners=np.array([lo[:2]/lo[2],lo[:2]/hi[2],hi[:2]/lo[2],hi[:2]/hi[2]])
