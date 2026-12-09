@@ -17,6 +17,7 @@ import torch
 from avatar_model import BodyModel
 from smii.body.multiview.identifiability import profile_shape_jacobian, profiled_vertex_bounds
 from smii.body.multiview.capture_remainder import skeleton_capture
+from smii.body.multiview.active_capture import CaptureBlock, rank_acquisitions
 from smii.pipelines.differential_fit import data_gradients, shape_mode_displacements
 from smii.pipelines.fit_from_images import _REPROJECTION_JOINT_INDEX
 
@@ -85,8 +86,79 @@ def capture_response(body, payload, *, max_rows=512, return_jacobians=False, ret
                                   rank_relative_threshold=threshold)
 
 
+def plan_capture_acquisition(plan, rest, basis, parents, mean_pose, modes,
+                             current, current_bound, shape_radius):
+    """Compare explicitly calibrated hypothetical views and signed template spans."""
+    targets = np.asarray(plan["vertex_ids"])
+    tolerance = np.asarray(plan["tolerances"], dtype=float)
+    if (targets.ndim != 1 or targets.dtype.kind not in "iu" or not len(targets)
+            or len(targets) > 4096 or len(np.unique(targets)) != len(targets)
+            or np.any(targets < 0) or np.any(targets >= len(modes))):
+        raise ValueError("Invalid acquisition target vertex roster")
+    candidates = {}
+    for key, spec in plan["candidates"].items():
+        if spec["kind"] == "skeletal_view":
+            radii = np.asarray(spec["base_nuisance_radii"], dtype=float)
+            if radii.shape != (3,) or not np.isfinite(radii).all() or np.any(radii < 0):
+                raise ValueError("Expected rotation, scale and shift base radii")
+            rr, rs, rt = radii
+            angles = np.asarray(spec["angles"], dtype=float).reshape(1, len(rest), 3) + mean_pose
+            confidence = np.asarray(spec["confidence"], dtype=float)
+            if np.any(confidence < 0) or not np.isfinite(confidence).all():
+                raise ValueError("Invalid hypothetical confidence")
+            _, jac, rem, _ = skeleton_capture(
+                rest, basis, parents, angles, [spec["scale"]], [spec["shift"]],
+                spec["joint_ids"], np.sqrt(confidence)[None, :],
+                shape_radius=shape_radius/2, rotation_radius=rr, scale_radius=rs)
+            k = modes.shape[-1]
+            # A zero radius means the corresponding coordinates are calibrated
+            # and cannot be profiled out as free nuisance directions.
+            free = np.repeat([rr > 0, rs > 0, rt > 0], [3*len(rest), 1, 2])
+            candidates[key] = CaptureBlock(jac[:, :k], jac[:, k:][:, free],
+                spec["observation_radius"], 2*float(np.linalg.norm(radii)), rem)
+        elif spec["kind"] == "signed_template_span":
+            i, j = spec["vertices"]
+            axis = np.asarray(spec["axis"], dtype=float)
+            if (type(i) is not int or type(j) is not int or i == j
+                    or not 0 <= i < len(modes) or not 0 <= j < len(modes)
+                    or axis.shape != (3,) or not np.isfinite(axis).all()
+                    or not np.isclose(np.linalg.norm(axis), 1., rtol=0, atol=1e-8)):
+                raise ValueError("Invalid signed template span")
+            response = axis @ (modes[j] - modes[i])
+            candidates[key] = CaptureBlock(response[None, :], np.empty((1, 0)),
+                spec["observation_radius"], 0., 0.)
+        else:
+            raise ValueError("Unsupported acquisition kind")
+    result = rank_acquisitions(modes[targets], tolerance, [current], candidates,
+        shape_radius=shape_radius, radius_floor=plan["radius_floor"],
+        max_certificates=plan.get("max_certificates", 256),
+        min_improvement=plan.get("min_improvement", 1e-9))
+    # Preserve the previous analytic reference envelope on the same domain.
+    # Candidate ranking is recomputed after this conservative intersection.
+    base = np.minimum(result["baseline"], current_bound[targets])
+    options = {key: np.minimum(base, value) for key, value in result["options"].items()}
+    worst = {key: float(np.max(value/tolerance)) for key, value in options.items()}
+    before = float(np.max(base/tolerance))
+    useful = [key for key in options if before-worst[key] > plan.get("min_improvement", 1e-9)]
+    chosen = min(useful, key=lambda key: (worst[key], float(np.mean(options[key]/tolerance)), key),
+                 default=None)
+    return {
+        "acquisition_target_vertices": targets,
+        "acquisition_target_tolerances": tolerance,
+        "acquisition_baseline": base,
+        "acquisition_candidate_bounds": (np.stack(list(options.values())) if options
+                                         else np.empty((0, len(targets)))),
+    }, {
+        "scope": "hypothetical ideal observations; not acquired or provider-certified",
+        "candidate_ids": list(options),
+        "baseline_worst_ratio": before,
+        "candidate_worst_ratios": worst,
+        "selected": chosen,
+    }
+
+
 def analytic_capture_reference(body, payload, shaped, modes, provider_observation,
-                               provider_jacobian, domain):
+                               provider_jacobian, domain, acquisition_plan=None):
     """Ideal joint-chain bound at the loaded model; not a provider certificate.
 
     Domain: pairwise ideal observation radius; four base-centered radii for
@@ -133,12 +205,13 @@ def analytic_capture_reference(body, payload, shaped, modes, provider_observatio
         shape_radius=2*rb, nuisance_radius=2*float(np.linalg.norm([rr, rs, rt])),
         observation_remainder_radius=remainder,
     )
-    return {
+    arrays = {
         "analytic_reference_observation": y,
         "analytic_reference_jacobian": jac,
         "analytic_endpoint_remainder_by_joint": endpoint,
         "analytic_reference_vertex_bound": bounds["vertex_bound"],
-    }, {
+    }
+    metadata = {
         "scope": "ideal SO(3) skeletal observation only; no provider-wide or anatomical certificate",
         "domain": dict(zip(("pairwise_reference_observation", "base_shape", "base_rotation",
                              "base_scale", "base_shift"), map(float, values))),
@@ -148,10 +221,19 @@ def analytic_capture_reference(body, payload, shaped, modes, provider_observatio
         "profiled_observation_radius": bounds["profiled_observation_radius"],
         "profiled_shape_rank": bounds["spectrum"]["profiled_shape_rank"],
     }
+    if acquisition_plan is not None:
+        free = np.repeat([rr > 0, rs > 0, rt > 0], [count*3*joints, count, count*2])
+        current = CaptureBlock(jac[:, :k], jac[:, k:][:, free], obs,
+                               2*float(np.linalg.norm([rr, rs, rt])), remainder)
+        extra, report = plan_capture_acquisition(acquisition_plan, rest, basis, parents,
+            mean_pose, modes, current, bounds["vertex_bound"], 2*rb)
+        arrays.update(extra)
+        metadata["acquisition"] = report
+    return arrays, metadata
 
 
 def inspect(body, payload, initial=None, *, profile=False, max_rows=512, pairwise_radii=None,
-            analytic_domain=None):
+            analytic_domain=None, acquisition_plan=None):
     model = body.model
     template = model.v_template.detach()
     modes = model.shapedirs.detach()
@@ -173,6 +255,8 @@ def inspect(body, payload, initial=None, *, profile=False, max_rows=512, pairwis
         arrays["initial_shape_only_vertices"] = initial_shape.detach().cpu().numpy()
         arrays["fit_minus_initial"] = (shaped - initial_shape).detach().cpu().numpy()
         metadata["prior_only_half_beta_max_abs_error"] = float((betas - initial_betas / 2).abs().max())
+    if acquisition_plan is not None and analytic_domain is None:
+        raise ValueError("Acquisition planning requires an analytic domain")
     if (pairwise_radii is not None or analytic_domain is not None) and not profile:
         raise ValueError("Capture bounds require capture profiling")
     if profile:
@@ -207,7 +291,8 @@ def inspect(body, payload, initial=None, *, profile=False, max_rows=512, pairwis
         if analytic_domain is not None:
             reference_arrays, reference_metadata = analytic_capture_reference(
                 body, payload, arrays["shape_only_vertices"], modes_np,
-                provider_observation, np.concatenate((j, n), axis=1), analytic_domain)
+                provider_observation, np.concatenate((j, n), axis=1), analytic_domain,
+                acquisition_plan=acquisition_plan)
             arrays.update(reference_arrays)
             metadata["analytic_capture_reference"] = reference_metadata
     return arrays, metadata
@@ -228,7 +313,11 @@ def main():
     parser.add_argument("--analytic-domain", nargs=5, type=float,
                         metavar=("OBS", "BETA", "ROT", "SCALE", "SHIFT"),
                         help="Ideal skeletal pairwise observation radius and four base-centered radii")
+    parser.add_argument("--acquisition-plan", type=Path,
+                        help="Local JSON hypothetical views and garment-relevant vertex targets")
     args = parser.parse_args()
+    if args.acquisition_plan is not None and args.analytic_domain is None:
+        parser.error("--acquisition-plan requires --analytic-domain")
     if not 0 < args.max_rows <= 4096:
         parser.error("max-rows must be in 1..4096")
     if (args.pairwise_radii is not None or args.analytic_domain is not None) and not args.profile:
@@ -239,10 +328,13 @@ def main():
                      batch_size=len(payload["per_view"]) if args.profile else 1,
                      num_betas=len(payload["betas"]), device="cpu")
     arrays, metadata = inspect(body, payload, initial, profile=args.profile, max_rows=args.max_rows,
-                               pairwise_radii=args.pairwise_radii, analytic_domain=args.analytic_domain)
+                               pairwise_radii=args.pairwise_radii, analytic_domain=args.analytic_domain,
+                               acquisition_plan=(json.loads(args.acquisition_plan.read_text())
+                                                 if args.acquisition_plan is not None else None))
     asset = args.model_path / "smplx" / f"SMPLX_{args.gender.upper()}.npz"
     metadata.update({"parameter_sha256": sha(args.parameters), "model_sha256": sha(asset),
-                     "initial_parameter_sha256": sha(args.initial_parameters) if args.initial_parameters else None})
+                     "initial_parameter_sha256": sha(args.initial_parameters) if args.initial_parameters else None,
+                     "acquisition_plan_sha256": sha(args.acquisition_plan) if args.acquisition_plan else None})
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("wb") as output:
         np.savez_compressed(output, **arrays, metadata_json=np.asarray(json.dumps(metadata, allow_nan=False)))
