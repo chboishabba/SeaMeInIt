@@ -1542,3 +1542,136 @@ independent morphology acceptance, personal ROM and manufacturing.
 No body promotion. No claim that sparse factor count proves end-to-end
 speedup. Real numerical enclosure, kernel and complete integration
 acceptance remain open.
+
+
+## 2026-12-09 — square-root regional Schur elimination and demand readback
+
+RTX donor inspected at native aa02671df1a7879f8a3fb5cacc4a50531d30bc81
+RTX_P0_ROADMAP.md and formal f75d5ec184f33a0aff64a317cab5111f1b169745
+Docs/roadmaps/RTXFiniteVisibilityFrontierP020261208.md, including
+RTXCoherentTransportExact.PositiveSchurExact. Native pointwise surface
+section bounds, same-scene parent meet and local equation probes retain
+physical support, but still use a dense <=64-state coupled solve after
+cut changes. The proposed recursive coarse/fine physical solve is not
+assumed implemented. SMII uses the analogous separator geometry on the
+existing sparse augmented least-squares system, not the optical fixed
+point equation or its positivity certificate.
+
+[RegionalSchur](../../src/smii/pipelines/regional_schur.py) factors the
+column-scaled existing A on a fixed material carrier. Derive interiors
+from free vertices incident to exactly one original supplied face-region;
+all shared vertices are separators, all three coordinates together.
+Verify actual sparse row supports: a row touching two different interior
+blocks refuses. Separator-only rows remain. For each interior g on its
+disjoint row support J_g, A_g=Q_g R_g is a full-column-rank thin QR.
+For separator x_s, conditional interior minimizer
+x_g=R_g^{-1} Q_g^T(b_g-A_{s,g} x_s).
+By orthogonal decomposition the eliminated residual is
+P_g(A_{s,g} x_s-b_g), P_g=I-Q_g Q_g^T. Compose the disjoint row
+projections (identity on separator-only rows) into P. The reduced
+least squares is min ||P A_s x_s-P b||^2, with operator and transpose
+P A_s and A_s^T P. This is the square-root equivalent of the usual
+normal-equation Schur complement, without forming A^T A on this route.
+Global column scaling is undone after readback. Local QR and rank check
+use f64; rank threshold 1e-12 on R singular values. Positive ridge in
+the capture objective makes the exact augmented operator full rank
+under nonzero scale, but ordinary f64 checks do not certify rank or
+forward error. Standalone operator may have nonunique separator states;
+no minimum-norm-in-full-space guarantee in that case.
+
+Apply reduced separator operator matrix-free with LSQR; no dense Schur
+matrix. Retain per-region Q/R and local separator slices on the fixed
+operator object. A new RHS uses the same factors but a new separator
+solve and new state. Partial readback of selected global coordinates
+opens only requested interior blocks; repeated read within a state
+reuses the local triangular solution. Separator-only read opens zero
+blocks. This is conditional numerical readback after reduced LSQR
+success, not an independent full-system error certificate. Full
+readback checks original scaled stationarity
+||A^T(Ax-b)|| <= 1e-10 ||A||_F (||Ax||+||b||).
+Small residual alone does not certify forward error for ill-conditioned
+systems. Treat factor as fixed (no mutation or operator-edit reuse);
+new camera rows, weights, support or deformation linearization require
+recompilation. No persistent cross-capture cache, local edit propagation,
+or recursive separator hierarchy yet.
+
+Existing fit_direct_capture accepts opt-in regional_schur=True with
+explicit face_regions, max_block_dofs=384 and max_qr_entries=5,000,000.
+QR entry budget charges 2*|J_g|*|i_g|+|i_g|^2 per block before factoring,
+not LAPACK workspace or total RSS. Existing factor and visibility caps
+remain. All interiors are reopened for final physical candidate and
+original heldout/deformation/visibility/normal gates. Guarded-cone
+feasible candidate uses reduced solve directly. Active cones fall back
+to existing full sparse trust-constr (including its objective Hessian);
+the Schur reduction is only initialization in that case. This is a
+one-level fixed-linear-operator elimination, not a nonlinear condensed
+KKT solver. Existing measurement-only regional adjoint uncertainty
+unchanged; regularizer and solved representative do not become evidence.
+Default existing sparse/dense paths preserved. No physical promotion.
+
+```plantuml
+@startuml
+skinparam monochrome true
+rectangle "Original sparse capture factors A,b" as A
+rectangle "Disjoint interior row supports + shared separator" as I
+rectangle "Retained local QR factors" as Q
+rectangle "Matrix-free projected separator LSQR" as S
+rectangle "Requested interior readback" as L
+rectangle "Full original stationarity / candidate gates" as G
+A --> I
+I --> Q
+Q --> S
+S --> L
+Q --> L
+L --> G : complete readback for physical candidate
+G ..> A : active cones retain original sparse solve
+@enduml
+```
+
+Executed local tests: 47 passed in 7.08s (5 new Schur tests plus 42
+previous geometry/photometric), 20 earlier capture/acquisition tests
+passed in .86s. 30 random full-rank operators, transpose/projector
+controls, 150 RHS solves vs independent dense lstsq (1e-10 absolute
+test tolerance), separator-only/read-one-block/cached-repeat/full
+readbacks, no-separator and no-interior cases, crossing interior row,
+rank, QR and iteration refusal. Actual 144- and 324-vertex connected
+capture fixtures compare previous sparse vs Schur route to 1e-8m,
+with original heldout gates and active-normal fallback. No new
+measurement assumptions. All four exact local/remote blobs:
+regional_schur e58bcb6a72eefe2bc947c189e688700ca16555b3;
+regional_capture 10abe971713aefd54ebbe09ebde30b6d13f41142;
+direct_capture 88a84cc437b234232290c40e352ab9a78fff4f6f;
+Schur tests e195fe6965f6734883fe0033425df8cd1814cc68.
+Connected 144-vertex, 242-face grid, 16 regions, 432 DOFs ->189
+separator DOFs, 243 eliminated, 16 QR blocks, 68487 charged QR entries.
+LSQR iterations 542->287, max vertex error .069177095mm unchanged,
+relative original stationarity 1.12793e-17. Single end-to-end sample
+.356s old vs .420s Schur (with coordinate queries).
+Connected 324-vertex, 578-face grid, 36 regions, 972 DOFs ->465
+separator DOFs, 507 eliminated, 36 blocks, 142407 charged QR entries,
+741->412 iterations, max vertex error .063848503mm unchanged,
+max heldout pixel residual 1.38760e-7px, relative stationarity
+8.70808e-18. Single timing .838s old vs 1.053s Schur (no coordinate
+queries). Neither is runtime speedup: QR/projection overhead dominates
+these cold synthetic timings. Visualization generated and inspected.
+Isolated harness with extracted original material chart/geometry
+functions, not whole installed checkout. No CI, Rust/Agda kernel,
+licensed model or real capture run.
+
+Prior art: Nikolaus Demmel, Christiane Sommer, Daniel Cremers,
+Vladyslav Usenko, Square Root Bundle Adjustment for Large-Scale
+Reconstruction (CVPR 2021), DOI 10.1109/CVPR46437.2021.01155.
+DASHI existing SeparatorGlueExact and BlockSchurStructure owners
+retained; SquareRootSchurExact extends scalar rational orthogonal
+mass, cleared separator residual, fixed-operator signed RHS correction
+using the same rational ring solver as RTX PositiveSchurExact. Proof
+source written, no kernel run, no claim full matrix QR formally checked.
+
+Next P0: recursive/coarser separator or preconditioned reduced solve
+and retained old/new support-local operator updates (not assume reuse
+on camera/weight edit), constrained KKT condensation with active-set
+and original residual gates, actual whole-body performance and
+visibility/UV indexing, real calibrated raw image and complete
+material evidence, independently accepted personal morphology/ROM
+and garment manufacturing. Shared architecture with RTX does not
+require a shared physical operator or promote real evidence.
