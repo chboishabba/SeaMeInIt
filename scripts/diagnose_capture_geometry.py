@@ -15,7 +15,7 @@ import numpy as np
 import torch
 
 from avatar_model import BodyModel
-from smii.body.multiview.identifiability import profile_shape_jacobian
+from smii.body.multiview.identifiability import profile_shape_jacobian, profiled_vertex_bounds
 from smii.pipelines.differential_fit import data_gradients, shape_mode_displacements
 from smii.pipelines.fit_from_images import _REPROJECTION_JOINT_INDEX
 
@@ -24,7 +24,7 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def capture_response(body, payload, *, max_rows=512):
+def capture_response(body, payload, *, max_rows=512, return_jacobians=False):
     """Reopen the exact historical weak-perspective point observation.
 
     Profile all free per-view body poses, orientations, scales and shifts.
@@ -76,11 +76,13 @@ def capture_response(body, payload, *, max_rows=512):
     k = parameters["betas"].numel()
     # Respect the source precision before interpreting near-null singular values.
     threshold = max(1e-10, 100 * float(torch.finfo(body.dtype).eps))
+    if return_jacobians:
+        return jacobian[:, :k], jacobian[:, k:], threshold
     return profile_shape_jacobian(jacobian[:, :k], jacobian[:, k:],
                                   rank_relative_threshold=threshold)
 
 
-def inspect(body, payload, initial=None, *, profile=False, max_rows=512):
+def inspect(body, payload, initial=None, *, profile=False, max_rows=512, pairwise_radii=None):
     model = body.model
     template = model.v_template.detach()
     modes = model.shapedirs.detach()
@@ -102,8 +104,11 @@ def inspect(body, payload, initial=None, *, profile=False, max_rows=512):
         arrays["initial_shape_only_vertices"] = initial_shape.detach().cpu().numpy()
         arrays["fit_minus_initial"] = (shaped - initial_shape).detach().cpu().numpy()
         metadata["prior_only_half_beta_max_abs_error"] = float((betas - initial_betas / 2).abs().max())
+    if pairwise_radii is not None and not profile:
+        raise ValueError("Pairwise radii require capture profiling")
     if profile:
-        profiled, spectrum = capture_response(body, payload, max_rows=max_rows)
+        j, n, threshold = capture_response(body, payload, max_rows=max_rows, return_jacobians=True)
+        profiled, spectrum = profile_shape_jacobian(j, n, rank_relative_threshold=threshold)
         _, _, vt = np.linalg.svd(profiled, full_matrices=profiled.shape[0] < profiled.shape[1])
         rank = spectrum["profiled_shape_rank"]
         null = vt[rank:].T
@@ -118,6 +123,17 @@ def inspect(body, payload, initial=None, *, profile=False, max_rows=512):
         metadata["capture_spectrum"] = spectrum
         metadata["capture_model"] = "pelvis-centered weak-perspective; all declared nuisance columns free"
         metadata["gain_claim"] = "local template displacement per unit unresolved beta; not uncertainty radius"
+        if pairwise_radii is not None:
+            names = ("observation_radius", "shape_radius", "nuisance_radius", "observation_remainder_radius")
+            if len(pairwise_radii) != len(names):
+                raise ValueError("Four explicit pairwise radii required")
+            policy = dict(zip(names, map(float, pairwise_radii)))
+            bounds = profiled_vertex_bounds(j, n, modes_np, rank_relative_threshold=threshold, **policy)
+            for key in ("vertex_bound", "resolved_gain", "unresolved_gain", "unconditional_bound"):
+                arrays["pairwise_" + key] = bounds[key]
+            metadata["pairwise_radius_policy"] = policy
+            metadata["profiled_observation_radius"] = bounds["profiled_observation_radius"]
+            metadata["pairwise_bound_scope"] = "conditional numerical shape-only bound; supplied radii not calibrated here"
     return arrays, metadata
 
 
@@ -130,15 +146,21 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--profile", action="store_true")
     parser.add_argument("--max-rows", type=int, default=512)
+    parser.add_argument("--pairwise-radii", nargs=4, type=float,
+                        metavar=("OBS", "SHAPE", "NUISANCE", "REMAINDER"),
+                        help="Explicit pairwise Euclidean radii; no inferred defaults")
     args = parser.parse_args()
     if not 0 < args.max_rows <= 4096:
         parser.error("max-rows must be in 1..4096")
+    if args.pairwise_radii is not None and not args.profile:
+        parser.error("--pairwise-radii requires --profile")
     payload = json.loads(args.parameters.read_text())
     initial = json.loads(args.initial_parameters.read_text()) if args.initial_parameters else None
     body = BodyModel(model_path=args.model_path, gender=args.gender,
                      batch_size=len(payload["per_view"]) if args.profile else 1,
                      num_betas=len(payload["betas"]), device="cpu")
-    arrays, metadata = inspect(body, payload, initial, profile=args.profile, max_rows=args.max_rows)
+    arrays, metadata = inspect(body, payload, initial, profile=args.profile, max_rows=args.max_rows,
+                               pairwise_radii=args.pairwise_radii)
     asset = args.model_path / "smplx" / f"SMPLX_{args.gender.upper()}.npz"
     metadata.update({"parameter_sha256": sha(args.parameters), "model_sha256": sha(asset),
                      "initial_parameter_sha256": sha(args.initial_parameters) if args.initial_parameters else None})
