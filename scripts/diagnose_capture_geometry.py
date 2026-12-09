@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 from pathlib import Path
 
@@ -19,7 +20,9 @@ from smii.body.multiview.identifiability import profile_shape_jacobian, profiled
 from smii.body.multiview.capture_remainder import skeleton_capture
 from smii.body.multiview.active_capture import CaptureBlock, rank_acquisitions
 from smii.body.multiview.surface_observability import skeletal_surface_modes, length_observation
-from smii.body.multiview.silhouette_support import support_observation, addressed_surface_rows
+from smii.body.multiview.silhouette_support import (
+    support_observation, addressed_surface_rows, calibrated_mask_observation,
+)
 from smii.pipelines.differential_fit import data_gradients, shape_mode_displacements
 from smii.pipelines.fit_from_images import _REPROJECTION_JOINT_INDEX
 
@@ -88,6 +91,26 @@ def capture_response(body, payload, *, max_rows=512, return_jacobians=False, ret
                                   rank_relative_threshold=threshold)
 
 
+def load_acquisition_plan(path):
+    """Read local boolean NPY masks once and bind their exact bytes."""
+    plan = json.loads(path.read_text())
+    entries = plan.get("acquired_masks", {})
+    if not isinstance(entries, dict) or len(entries) > 16:
+        raise ValueError("Expected at most sixteen acquired mask records")
+    for spec in entries.values():
+        mask_path = path.parent / spec["file"]
+        with mask_path.open("rb") as stream:
+            raw = stream.read(16*1024*1024+1)
+        if len(raw) > 16*1024*1024 or not raw.startswith(b"\x93NUMPY"):
+            raise ValueError("Expected a bounded local NPY mask")
+        spec["mask_sha256"] = hashlib.sha256(raw).hexdigest()
+        mask = np.load(io.BytesIO(raw), allow_pickle=False)
+        if mask.dtype != np.bool_ or mask.ndim != 2:
+            raise ValueError("Expected a boolean two-dimensional mask")
+        spec["mask"] = mask
+    return plan
+
+
 def plan_capture_acquisition(plan, rest, basis, parents, mean_pose, modes,
                              current, current_bound, shape_radius, *, shaped=None, faces=None):
     """Compare explicitly calibrated hypothetical views and signed template spans."""
@@ -97,6 +120,25 @@ def plan_capture_acquisition(plan, rest, basis, parents, mean_pose, modes,
             or len(targets) > 4096 or len(np.unique(targets)) != len(targets)
             or np.any(targets < 0) or np.any(targets >= len(modes))):
         raise ValueError("Invalid acquisition target vertex roster")
+    acquired = [current]
+    acquired_reports = {}
+    for key, spec in plan.get("acquired_masks", {}).items():
+        if shaped is None:
+            raise ValueError("Acquired masks need complete template geometry")
+        result = calibrated_mask_observation(
+            shaped, modes, spec["mask"], spec["plane"], spec["scale"],
+            spec["shift"], spec["axes"], base_shape_radius=shape_radius/2,
+            support_error=spec["support_error"])
+        rows = result["rows"]
+        acquired.append(CaptureBlock(rows, np.empty((len(rows), 0)),
+            result["observation_radius"], 0., result["pairwise_remainder"]))
+        acquired_reports[key] = {
+            "mask_sha256": spec.get("mask_sha256"),
+            "measured_support": result["measured_support"].tolist(),
+            "base_residual": result["base_residual"],
+            "support_error": spec["support_error"],
+            "pairwise_remainder": result["pairwise_remainder"],
+        }
     candidates = {}
     support_reports = {}
     for key, spec in plan["candidates"].items():
@@ -172,7 +214,7 @@ def plan_capture_acquisition(plan, rest, basis, parents, mean_pose, modes,
                 spec["observation_radius"], 0., 0.)
         else:
             raise ValueError("Unsupported acquisition kind")
-    result = rank_acquisitions(modes[targets], tolerance, [current], candidates,
+    result = rank_acquisitions(modes[targets], tolerance, acquired, candidates,
         shape_radius=shape_radius, radius_floor=plan["radius_floor"],
         max_certificates=plan.get("max_certificates", 256),
         min_improvement=plan.get("min_improvement", 1e-9))
@@ -198,6 +240,7 @@ def plan_capture_acquisition(plan, rest, basis, parents, mean_pose, modes,
         "candidate_worst_ratios": worst,
         "selected": chosen,
         "silhouette_support_diagnostics": support_reports,
+        "acquired_mask_diagnostics": acquired_reports,
     }
 
 
@@ -386,7 +429,7 @@ def main():
                      num_betas=len(payload["betas"]), device="cpu")
     arrays, metadata = inspect(body, payload, initial, profile=args.profile, max_rows=args.max_rows,
                                pairwise_radii=args.pairwise_radii, analytic_domain=args.analytic_domain,
-                               acquisition_plan=(json.loads(args.acquisition_plan.read_text())
+                               acquisition_plan=(load_acquisition_plan(args.acquisition_plan)
                                                  if args.acquisition_plan is not None else None))
     asset = args.model_path / "smplx" / f"SMPLX_{args.gender.upper()}.npz"
     metadata.update({"parameter_sha256": sha(args.parameters), "model_sha256": sha(asset),
