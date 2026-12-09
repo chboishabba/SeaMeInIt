@@ -424,3 +424,74 @@ a valid nonlinear observation remainder over the admitted domain, run the
 actual asset diagnostic, and retain the owner's independent morphology gate.
 Privacy: keep raw images, model assets, and subject-specific uncertainty
 outputs local; commit only reproducible source and synthetic controls.
+
+
+## 2026-12-09 — finite-domain skeletal observation remainder
+
+The previous consumer-local bound now has an analytic nonlinear remainder for
+the ideal exponential-map skeletal observation, constructed from the loaded
+model's affine rest-joint regressor and parent chain. The production body
+acceptance gate is unchanged.
+
+For an edge with parent-path rotation product R, base offset d, affine shape
+increment B delta-beta, and A = sum of the norms of ancestor axis-angle
+increments, D <= A ||d|| + ||B|| r_beta and
+E <= A^2 ||d|| / 2 + A ||B|| r_beta. This uses the derivative integral of the
+matrix exponential on real skew matrices: orthogonal factors preserve norm;
+the first and second directional derivatives of the product are bounded by A
+and A^2 respectively. Cauchy-Schwarz supplies A <= sqrt(path length) r_rot.
+Add the local D and E along each joint's actual ancestry. Orthographic
+projection is a contraction; base scale s and scale increment radius r_s
+give weighted endpoint remainder w (|s| E + r_s D). Affine camera shifts
+introduce no additional remainder. For two candidates in the same
+base-centered domain, twice the Euclidean norm of all endpoint envelopes
+bounds their difference-linearization remainder.
+
+The four domain radii are around one base, not pairwise. Only the supplied
+observation radius is pairwise, and it concerns the *ideal reference*
+observation. The shape and nuisance radii passed to the existing consumer
+bound are twice their respective domain radii (combined Euclidean nuisance
+radius). All confidence weights are fixed. Uniformly scaling all domain radii
+by t scales this remainder by t^2; it does not necessarily scale total
+consumer uncertainty by t^2.
+
+Implementation:
+- [Capture remainder](../../src/smii/body/multiview/capture_remainder.py)
+  evaluates the reference observation and its analytic Jacobian using
+  exponential Fréchet derivatives, plus the parent-chain envelope.
+- [Capture diagnostic](../../scripts/diagnose_capture_geometry.py) offers
+  the opt-in `--profile --analytic-domain OBS BETA ROT SCALE SHIFT` route
+  alongside the previous provider diagnostic; it uses actual loaded neutral
+  shape modes, joint regressor, parents, pose mean and recorded observations.
+  The reference Jacobian and vertex bounds are stored separately from the
+  provider results. Base observation and Jacobian discrepancies are measured,
+  not asserted to be uniformly bounded. The reference admits only the root
+  and 21 body joints, without a joint remapper or vertex-selected landmarks.
+- [Tests](../../tests/body/test_capture_remainder.py) exercise the reference
+  on synthetic rooted skeletons. The local harness passed six tests:
+  twelve central-difference directions, ninety random candidate pairs
+  across three domain radii, an exact camera/shape cross-term and invalid
+  radius rejection. A second sweep visualized 264 sampled pairs. The core
+  file's Git blob matched the committed source; test imports were adapted
+  only for the isolated harness.
+
+DASHI's existing SeaMeInItDifferentialTransportExact owner now includes
+exact natural-number bilinear expansion, a concrete omitted-cross-term
+counterexample, parent-path accumulation by induction and two-endpoint
+budget composition. This is discrete algebraic formalization, not a
+kernel proof of the continuous matrix-exponential derivative estimate.
+Agda kernel execution, installed-package/CLI execution, real licensed-model
+capture and uniform provider/reference correspondence remain outstanding.
+
+Example synthetic bound: common radius .1 gives .48338481698, .05 gives
+.120846204245, and .01 gives .00483384817, in the weighted observation
+coordinates of the controlled skeleton. These are not anatomical errors in
+millimetres. The geometric derivation is exact in real arithmetic; the
+implementation uses ordinary floating point, not interval arithmetic.
+
+Next P0: establish the declared domain and ideal observation radius from
+actual calibrated capture evidence; either validate a uniform discrepancy
+between the reference and the deployed provider or preserve separate
+reference-only claims. Continue independent human morphology acceptance,
+and never treat a small remainder or a small provider base discrepancy as
+body authorization. No body asset or personal observation is committed.
