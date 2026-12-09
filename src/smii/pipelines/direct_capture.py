@@ -47,7 +47,8 @@ def fit_direct_capture(reference_vertices, faces, atlas, training, holdout, *,
                        ridge_weight, smooth_weight, max_checks,
                        max_free_vertices=128, max_dense_entries=2_000_000,
                        max_iterations=500, face_regions=None,
-                       max_factor_entries=5_000_000, bound_vertex_ids=(), max_bound_queries=96):
+                       max_factor_entries=5_000_000, bound_vertex_ids=(), max_bound_queries=96,
+                       regional_schur=False, max_block_dofs=384, max_qr_entries=5_000_000):
     """Fit original camera cones and optional oriented face normals.
 
     Each view has its own roster; neither matching rows nor common anchors
@@ -102,6 +103,8 @@ def fit_direct_capture(reference_vertices, faces, atlas, training, holdout, *,
     free=np.flatnonzero(observed); k=3*len(free)
     m=sum(len(row[2]) for row in a); nm=sum(len(row[2]) for row in a if isinstance(row[0],UVNormalView))
     regional = face_regions is not None
+    if type(regional_schur) is not bool or (regional_schur and not regional):
+        raise ValueError("regional Schur requires explicit face regions")
     if regional:
         from .regional_capture import solve_regional
         labels=np.asarray(face_regions); targets=np.asarray(bound_vertex_ids)
@@ -112,7 +115,8 @@ def fit_direct_capture(reference_vertices, faces, atlas, training, holdout, *,
             raise ValueError("invalid regional capture policy")
         scaled,region_info=solve_regional(v,f,a,free,D,ridge_weight,smooth_weight,labels,
             normal_type=UVNormalView,max_factor_entries=max_factor_entries,max_iterations=max_iterations,
-            targets=np.unique(targets).astype(int),max_queries=max_bound_queries)
+            targets=np.unique(targets).astype(int),max_queries=max_bound_queries,
+            schur=regional_schur,max_block_dofs=max_block_dofs,max_qr_entries=max_qr_entries)
     else:
         region_info=None
     # Bound local dense dimensions before allocation; not a byte/RSS cap.
