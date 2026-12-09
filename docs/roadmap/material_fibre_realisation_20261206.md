@@ -664,3 +664,92 @@ surface observations to visible/calibrated material addresses, derive
 actual noise and pose domains, and obtain independent morphology
 acceptance. No automatic acquisition, real surface fitting, full installed
 CLI, Agda kernel, real ROM, manufacturing or ISO certification claimed.
+
+
+## 2026-12-09 — moving support and addressed surface acquisition
+
+The original video extractor computed "silhouette" bounds from skeletal
+landmark extrema while segmentation was disabled. These were not independent
+surface measurements. The video owner now uses optional actual MediaPipe
+segmentation, rejects absent, invalid, empty or boundary-touching masks and
+awards no silhouette bonus otherwise. Segmentation is disabled by default
+as before; the mask bbox is an uncalibrated quality diagnostic. Existing
+stream is_certified remains a heuristic angular readiness flag (synthetic
+rig and random basis), explicitly labelled in serialized metadata, not
+personal body acceptance. No actual MediaPipe stream executed this round.
+
+For complete affine template surface roster x_i + B_i h and fixed unit
+orthographic direction u, support is max_i (u^T x_i + a_i^T h), a_i=B_i^T u.
+Let g_i be the nonnegative base support gap and a_* the mean slope of the
+base maximizers. The remainder E(h)=max_i ((a_i-a_*)^T h-g_i) is nonnegative
+because the base ties have mean residual zero. Its exact coordinate maximum
+on ||h|| <= r is R=max_i(r||a_i-a_*||-g_i), attained by aligning h with
+a maximizing slope difference (or h=0 when R=0). Since both candidate
+remainders are in [0,R], their absolute difference is at most R, not 2R.
+Use the L2 norm of these coordinate maxima as a conservative stacked
+remainder; joint attainment across directions is not claimed. At ties
+the support row is a subgradient, not a unique classical derivative.
+A vertex for which r||a_i-a_*||-g_i<0 cannot support within the domain.
+A triangle's linear support is attained at a vertex. The complete support
+family determines only the convex hull, not arbitrary interior geometry,
+concavities or visibility; a full mask has information not retained by
+these support rows. No posed or perspective equivalence is asserted.
+
+For a foreground boolean mask, support of the union of unit pixel cells
+is max over cell centres plus half the L1 norm of the direction. For each
+occupied row retain left and right extrema; choose one according to the
+direction sign. This is exact and avoids enumerating foreground pixels
+per direction. A clipped mask is rejected. Fixed orthographic calibration
+pixels = scale * plane * x + shift converts support into template units.
+An externally justified per-candidate residual radius against the
+measured mask produces a pairwise observation radius of twice that value;
+the base must pass the declared residual tolerance. This checks the base
+and defines a conditional admissible domain; it does not estimate actual
+segmentation, pose or calibration errors.
+
+Existing acquisition-plan JSON extends with:
+- candidate kind silhouette_support: axes (1–4096 fixed unit 3D directions
+  in the calibrated image plane), observation_radius (pairwise L2 support
+  difference in template units). Uses the full template roster, reports
+  base supports, possible-support counts, and per-coordinate remainder.
+- candidate kind template_triangle_points: face_ids, barycentric triples
+  (nonnegative, sum to one), axes (one fixed unit 3D direction per entry),
+  observation_radius (pairwise L2 projected point difference). Uses actual
+  original ordered template face indices. Correspondences and visibility
+  must be supplied; no DensePose UV-to-face or scan registration inferred.
+- optional acquired_masks mapping of IDs to local file (.npy boolean
+  foreground; relative to plan path, <=16 MiB per mask, <=16 masks),
+  plane (2x3 orthonormal rows), scale (>0), shift (2 pixels), axes (unit
+  2D directions), support_error (per-candidate L2 residual in template
+  units including sensor, segmentation and calibration errors).
+  Mask bytes are read once, SHA-256 recorded. Actual masks become current
+  constraints, not hypothetical candidates. No raw image committed.
+
+Implementation: [support and mask owner](../../src/smii/body/multiview/silhouette_support.py),
+[existing diagnostic](../../scripts/diagnose_capture_geometry.py),
+[video stream](../../src/smii/body/multiview/video_orbit.py),
+[tests](../../tests/body/test_silhouette_support.py),
+[planner tests](../../tests/scripts/test_capture_acquisition.py).
+Local isolated suite: 20 passed (0.97 s), including prior surface and
+acquisition controls, 100 random support domains, 500 attaining coordinate
+maxima, 600 mask support direction checks against full enumeration,
+acquired-mask file/hash/residual and addressed-triangle selection. Exact
+core source blob 4009de1f1da75265235033b2401f8af73b07f9e9 and normalized
+test blobs 79b5f52999015610340b578efa1c132743fc45fb and
+1d3f8e0d5cbcbd5bf44097607a236fedc56198f9 matched; diagnostic loader
+924 chars FNV-1a 30802958 and planner 8095 chars fd96b291 matched.
+Synthetic acquired mask reduces outer displacement bound to .00149071;
+interior depth remains .2, repeated outline leaves .2, addressed triangle
+point yields .00105409, with worst normalized ratio .0745354 across both
+target vertices (tolerance .02). Visualization generated and inspected.
+No binary committed. No installed CLI, licensed asset, full suite, real
+video or Agda kernel execution.
+
+Attribution: Aldo Laurentini, The Visual Hull Concept for Silhouette-Based
+Image Understanding (1994), IEEE TPAMI 16(2):150–162,
+DOI 10.1109/34.273735. Support restriction is not full visual-hull
+reconstruction. DASHI's existing differential owner gains finite max
+majorization, common-interval difference, switching and interior collision
+proof source. Next P0: real registered scan/DensePose material address
+acquisition, calibrated pose/visibility and measured per-consumer domains,
+actual loaded-model validation and independent morphology acceptance.
