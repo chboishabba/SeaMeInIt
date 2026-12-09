@@ -495,3 +495,89 @@ between the reference and the deployed provider or preserve separate
 reference-only claims. Continue independent human morphology acceptance,
 and never treat a small remainder or a small provider base discrepancy as
 body authorization. No body asset or personal observation is committed.
+
+
+## 2026-12-09 — consumer-directed active acquisition
+
+The current capture reference and new acquisition scorer share the same
+base-centered shape domain. Every observed or hypothetical block supplies a
+pairwise observation budget, a nuisance radius, and a nonlinear remainder.
+Both raw and nuisance-profiled constraints are retained; the latter charges
+the actual residual nuisance matrix. A zero nuisance radius permits a known
+coordinate to remain informative. The radius floor only enlarges a budget.
+
+Each constraint ||A_i b|| <= rho_i and the shape ball supplies a normalized
+quadratic majorant. For nonnegative weights summing to one, H is the
+corresponding weighted sum of precision matrices, including a positive
+shape-ball weight. Then b^T H b <= 1 and a vertex mode matrix Q gives
+sqrt(lambda_max(Q H^-1 Q^T)). Square-root factors are combined by QR;
+normal equations are not explicitly formed. A bounded finite mixture grid
+is evaluated, with the minimum of valid per-vertex envelopes retained.
+The existing analytic reference envelope remains available and the final
+ranking intersects it rather than replacing it. No minimum-volume or
+globally optimal acquisition claim is made.
+
+The consumer objective is the maximum vertex displacement bound divided
+by the explicitly declared vertex tolerance; mean normalized bound and
+stable candidate ID break ties. Abstain if no candidate strictly improves
+the worst ratio by the declared threshold. This is a one-step prediction,
+not a claim of information already acquired or a calibrated camera design.
+
+Implementation: [active capture scorer](../../src/smii/body/multiview/active_capture.py),
+[existing capture diagnostic](../../scripts/diagnose_capture_geometry.py),
+[scorer tests](../../tests/body/test_active_capture.py),
+[planner tests](../../tests/scripts/test_capture_acquisition.py).
+The diagnostic accepts an additional local acquisition-plan JSON file when
+profile and analytic-domain are enabled. Plan fields:
+
+- vertex_ids: unique original template vertex IDs (1–4096);
+  tolerances: positive displacement tolerances, in template coordinate units,
+  in the same order. No anatomical or clinical tolerances are invented.
+- radius_floor: positive conservative observation-budget floor.
+  Optional max_certificates (default 256), min_improvement (default 1e-9).
+- candidates: map from stable candidate ID to one of:
+  - skeletal_view: angles (22 x 3 root-first axis-angle parameters before
+    adding model pose mean), scale, shift (length 2), joint_ids (actual
+    skeletal indices), confidence (one per joint), base_nuisance_radii
+    (rotation, scale, shift), observation_radius (pairwise ideal weighted
+    observation radius). Candidate radii are supplied, not inferred.
+  - signed_template_span: vertices (two original template IDs), axis
+    (unit vector in the common template frame), observation_radius
+    (pairwise signed span difference). This is not an arbitrary tape
+    circumference or a Euclidean distance with unknown orientation.
+
+Output retains target IDs, tolerances, baseline envelope, candidate envelope
+rows in metadata candidate-ID order, worst ratios, selected ID or null, and
+plan SHA-256. Keep capture and plan files local. No candidate visibility,
+accessibility, calibrated pose or actual sensor noise is assumed merely
+because the hypothetical geometry ranks well.
+
+Local execution: six focused tests passed (0.73 s): exact scorer and
+skeletal reference Git blobs, extracted diagnostic helper (4280 characters,
+FNV-1a f2ca1b29), test imports adapted for the isolated harness. One hundred
+seeded feasible pairs across eight consumer vertices checked both baseline
+and candidate containment (1,600 comparisons). Exact ideal skeletal view
+and signed span candidates exercised. Controlled two-mode case: current
+depth bound 2; repeated front and free-pose side remain 2; calibrated side
+0.0527027977 (worst normalized bound 0.5270279774 for tolerance 0.1).
+No real body or integrated provider/CLI run, no interval arithmetic,
+Agda kernel or full suite execution. The visual comparison is reproducible
+from the scorer fixture; no binary committed.
+
+Prior art: Stephen Boyd and Lieven Vandenberghe, Convex Optimization
+(2004), section 7.5, DOI 10.1017/CBO9780511804441; Yukai Tang,
+Jean-Bernard Lasserre and Heng Yang, Uncertainty quantification of
+set-membership estimation in control and perception: Revisiting the
+minimum enclosing ellipsoid (2024), PMLR 242:286–298,
+https://proceedings.mlr.press/v242/tang24a.html. These calibrate the
+ellipsoidal and experiment-design method, not a probabilistic confidence
+claim. DASHI's existing ConsumerDescentMinimalObserverExact and
+SeaMeInItDifferentialTransportExact own the fibre and exact finite budget
+arguments.
+
+Next P0: validate actual camera/pose/noise domains, acquire the chosen
+observation, re-open and independently accept the body. If the ideal
+observation family cannot resolve a relevant template mode, use appropriate
+surface/scan/span evidence rather than force additional skeletal photos.
+Provider/reference uniform correspondence, real ROM and physical
+manufacturing remain independent open obligations.
