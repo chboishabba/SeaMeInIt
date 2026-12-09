@@ -94,3 +94,13 @@ def test_remaining_tangent_fibre_and_pairwise_bounds():
         np.testing.assert_allclose(cx,n,atol=1e-12)
         np.testing.assert_allclose(x[:3].mean(0),truth[:3].mean(0),atol=1e-12)
         assert np.all(np.abs(x-truth)<=out['training_pairwise_axis_bound_m']+1e-12)
+
+
+def test_active_normal_cone_with_competing_prior():
+    v,f,atlas,truth,n,a,b,na,nb=normal_fixture()
+    radius=.01
+    aa=replace(na,angular_radius_rad=np.array([radius])); bb=replace(nb,angular_radius_rad=np.array([radius]))
+    out=fit(v,f,atlas,[aa,a[1]],[bb,b[1]],ridge_weight=1e5)
+    assert out['iterations']>1
+    angle=out['training'][0]['normal_error_rad'][0]
+    assert .99*radius<angle<=radius
