@@ -581,3 +581,86 @@ observation family cannot resolve a relevant template mode, use appropriate
 surface/scan/span evidence rather than force additional skeletal photos.
 Provider/reference uniform correspondence, real ROM and physical
 manufacturing remain independent open obligations.
+
+
+## 2026-12-09 — skeletal blindness and addressed surface acquisition
+
+The existing analytic capture reference now analyzes the full admitted
+22-joint rest-skeleton response A = C J_reg B (C subtracts the root).
+For any exact kernel direction b, every relative rest bone increment is
+zero. Under identical arbitrary fixed rotations the ideal posed relative
+joint response is therefore zero, by parent-chain accumulation. Additional
+skeletal-only observations cannot distinguish this pair. A common body
+translation is also in the centred kernel; subtract the root response from
+the template vertex modes before classifying relative morphology. Raw
+displacement is retained separately. This is not an assertion that the
+actual licensed model has a nontrivial exact kernel.
+
+The numerical diagnostic uses the SVD with a threshold relative to the
+larger of centred and uncentred response norms, reports residual operator
+gain rather than labelling discarded modes exact nulls, and exports the
+weak subspace, per-vertex relative and raw gains, a maximal relative
+surface witness, and per-joint path bounds. For V spanning the weak
+subspace, the fixed-pose joint gain is at most the sum of
+|| (A_child - A_parent) V || along its ancestry (A here denotes uncentred
+joint modes). Multiply by camera scale and confidence as appropriate.
+No independently varying pose is covered by this particular path bound.
+
+The previous acquisition planner additionally supports:
+
+- template_points: vertex_ids (original neutral-template IDs, 1–4096
+  entries), axes (one calibrated unit vector per entry, in the same
+  fixed template frame), observation_radius (pairwise L2 norm of the
+  projected surface point difference). Requires known correspondences
+  and frame; not automatic silhouette matching or visibility.
+- template_distance: vertices (two original distinct template IDs),
+  observation_radius (pairwise Euclidean distance discrepancy).
+  Requires actual neutral-template geometry and consistent material
+  correspondences; not circumference or a posed-surface claim.
+
+For base span d and differential B_d, two perturbations h,k inside
+||h||,||k|| <= r yield exactly
+||d+B_d h||^2 - ||d+B_d k||^2 =
+2 d^T B_d(h-k) + ||B_d h||^2 - ||B_d k||^2.
+Both last squared quantities lie in [0, r^2||B_d||^2], so their
+difference has absolute value at most r^2||B_d||^2, not twice that.
+A pairwise measured distance discrepancy eps gives squared discrepancy
+at most 2(||d||+r||B_d||) eps. Feed this row and remainder into the
+existing square-root acquisition scorer. Zero base span has a valid
+but uninformative first-order row; no division by span length.
+
+Implementation: [surface observability](../../src/smii/body/multiview/surface_observability.py),
+[capture diagnostic](../../scripts/diagnose_capture_geometry.py),
+[surface tests](../../tests/body/test_surface_observability.py),
+[planner tests](../../tests/scripts/test_capture_acquisition.py).
+
+Executed isolated suite: 12 passed in 0.79 seconds. New tests cover 20
+exact-cancellation fixed-pose controls, 20 nonzero near-null path controls,
+200 random finite distance pairs, full-rank and invalid-domain cases,
+degenerate and orthogonal spans, actual planner point and distance
+selection and bad-address/axis rejection. Previous acquisition tests
+rerun (100 seeded feasible pairs). Exact source blob
+9e10b450147d14822a30996f3aa114f843c3a749, test blob
+894299f40e1dac60a46d84137cab03f7c928ea70, prior acquisition and
+skeletal-reference blobs 44ee1c6b6bcfe405fd558f1249ed0910765a73b2
+and d5bde4314a44a64cad96358a5849b6db3dd0b2c8; extracted planner
+5705 characters / FNV-1a 78931efb matched. Imports adapted for
+isolated execution. Controlled aligned-distance bound .0064296323
+versus .2 for baseline, orthogonal and coincident cases. The plotted
+synthetic geometry was inspected; no binary committed.
+
+Prior art: Matthew Loper, Naureen Mahmood, Javier Romero, Gerard Pons-Moll,
+Michael J. Black, SMPL: A Skinned Multi-Person Linear Model (2015),
+DOI 10.1145/2816795.2818013. The learned joint regressor is the source
+construction; the cancellation witness and distance bound are this
+integration's mathematical controls. Agda owner
+SeaMeInItDifferentialTransportExact extends the existing consumer-descent
+proof with exact finite regressor cancellation surviving arbitrary
+postcomposition and the squared scalar span expansion.
+
+Next: run against the licensed model and actual captured subject to
+determine whether these weak modes exist and where they occur. Bind
+surface observations to visible/calibrated material addresses, derive
+actual noise and pose domains, and obtain independent morphology
+acceptance. No automatic acquisition, real surface fitting, full installed
+CLI, Agda kernel, real ROM, manufacturing or ISO certification claimed.
