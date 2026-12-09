@@ -50,7 +50,8 @@ def fit_direct_capture(reference_vertices, faces, atlas, training, holdout, *,
                        max_factor_entries=5_000_000, bound_vertex_ids=(), max_bound_queries=96,
                        regional_schur=False, max_block_dofs=384, max_qr_entries=5_000_000,
                        schur_resident=None, parent_regions=(), max_projected_entries=5_000_000,
-                       initializer_tolerance_m=None, max_local_separator_dofs=81):
+                       initializer_tolerance_m=None, max_local_separator_dofs=81,
+                       separator_row_mode='projected'):
     """Fit original camera cones and optional oriented face normals.
 
     Each view has its own roster; neither matching rows nor common anchors
@@ -108,7 +109,9 @@ def fit_direct_capture(reference_vertices, faces, atlas, training, holdout, *,
     if type(regional_schur) is not bool or (regional_schur and not regional):
         raise ValueError("regional Schur requires explicit face regions")
     parent_regions=tuple(parent_regions)
-    if (len(parent_regions)>8 or type(max_projected_entries) is not int or max_projected_entries<1
+    if (separator_row_mode not in ('projected','complement','panel')
+            or (separator_row_mode!='projected' and (not regional_schur or not parent_regions))
+            or len(parent_regions)>8 or type(max_projected_entries) is not int or max_projected_entries<1
             or type(max_local_separator_dofs) is not int or max_local_separator_dofs<1
             or (parent_regions and not regional_schur)
             or (initializer_tolerance_m is not None and (not regional_schur or schur_resident is None
@@ -133,7 +136,7 @@ def fit_direct_capture(reference_vertices, faces, atlas, training, holdout, *,
             schur=regional_schur,max_block_dofs=max_block_dofs,max_qr_entries=max_qr_entries,
             schur_resident=schur_resident,parent_regions=parent_regions,
             max_projected_entries=max_projected_entries,initializer_tolerance_m=initializer_tolerance_m,
-            max_local_separator_dofs=max_local_separator_dofs)
+            max_local_separator_dofs=max_local_separator_dofs,separator_row_mode=separator_row_mode)
         pending=region_info.pop('_pending_schur')
     else:
         region_info=None
