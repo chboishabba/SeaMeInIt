@@ -77,3 +77,13 @@ def test_actual_mask_calibration_and_provenance_gate():
     np.testing.assert_allclose(segmentation_bounds(mask.astype(float)),[3/9,2/8,7/9,5/8])
     mask[0,0]=True
     assert segmentation_bounds(mask.astype(float)) is None
+
+
+def test_row_extrema_match_full_foreground_enumeration():
+    rng=np.random.default_rng(73)
+    for _ in range(30):
+        m=np.zeros((19,27),dtype=bool); m[1:-1,1:-1]=rng.random((17,25))<.2
+        a=rng.normal(size=(20,2)); a/=np.linalg.norm(a,axis=1,keepdims=True)
+        y,x=np.nonzero(m)
+        expected=np.max(np.column_stack((x,y))@a.T,axis=0)+.5*np.abs(a).sum(axis=1)
+        np.testing.assert_allclose(mask_support(m,a),expected,atol=1e-12)
