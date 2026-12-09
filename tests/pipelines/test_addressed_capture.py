@@ -84,6 +84,7 @@ def test_existing_sparse_scan_fit_and_independent_holdout():
     assert max(result['holdout_error_m'])<1e-8
     assert len(result['fitted_visibility'])==2
     with pytest.raises(ValueError,match='unique independent'): fit_uv_depth_scan(v,f,atlas,[a],[a],max_checks_per_capture=1000,**policy)
+    with pytest.raises(ValueError,match='both visibility'): fit_uv_depth_scan(v,f,atlas,[a],[b],max_checks_per_capture=15,**policy)
 
 
 def test_fitted_visibility_rejects_new_occluder():
