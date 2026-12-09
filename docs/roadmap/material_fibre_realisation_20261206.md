@@ -1675,3 +1675,133 @@ visibility/UV indexing, real calibrated raw image and complete
 material evidence, independently accepted personal morphology/ROM
 and garment manufacturing. Shared architecture with RTX does not
 require a shared physical operator or promote real evidence.
+
+
+## 2026-12-09 — retained regional operator correction across capture edits
+
+Extend the existing square-root regional Schur owner, following RTX's
+retained signed equation correction and old/new support discipline.
+No separate renderer or material carrier. The prior fixed-operator
+restriction is relaxed only for exact local interior coefficient
+agreement. For a revised augmented system A', b', projector P'
+from the revised independent interior QR blocks, and retained
+separator s0, solve
+
+min_ds ||P' A'_s ds - P'(b' - A'_s s0)||^2,
+
+then s'=s0+ds. This is the new equation residual at the old separator,
+not a solve of the change in RHS alone. In particular, for the full
+stationary equation Hx=b, the residual identity is
+H'(x+dx)-b'=(Hx-b)+(H'-H)x-(b'-b)+H'dx; retain the old residual.
+Reopen every requested interior using the NEW RHS and separator slice.
+A local edit may change remote displacement through coupled separators;
+unchanged factor is not unchanged solution.
+
+RegionalSchur(previous=...) requires identical ordered column
+ownership. The new canonical CSR is copied, zero-eliminated and
+sorted; recompute actual row incidence and reject rows crossing
+independent interior blocks. Reuse old Q/R only when ordered local
+interior matrix shape, CSR indptr, indices and values compare
+exactly equal. Row locations may shift on insertion/removal, but
+ordered local coefficients must agree. Changed separator columns
+do not alone invalidate interior QR. Always construct the new
+separator slices and row projection. Rank and full QR storage
+budget still enforced (including reused factors); changed blocks
+get the original QR/rank gate. Arrays protected from accidental
+mutation; no arbitrary mutation of exposed Python objects or
+concurrent use supported. No stale support inference from labels.
+
+SchurCaptureResident is an opt-in serial caller-owned in-memory
+cache for fit_direct_capture(regional_schur=True, face_regions=...,
+schur_resident=resident). Key includes reference ordered carrier hash,
+D, free vertex IDs; ownership must also agree, otherwise cold stage.
+Recompute column scales for the new system and transform retained
+separator coordinates old_s/old_scale*new_scale. Stage an independent
+factor/state; publish a new resident generation ONLY after all
+existing original reference/fitted camera, normal, geometry and
+heldout gates and uncertainty outputs succeed. Refusal preserves
+the previous snapshot. Exact complete scaled operator, scale and RHS
+equality skips separator LSQR (new isolated readback state); still
+bind, assemble, inspect support, reopen full candidate and validate.
+The resident stores the least-squares initializer, not the constrained
+optimum or certified physical geometry. Active cones still run the
+original full sparse nonlinear solver even on unchanged replay.
+No cross-process persistence, arbitrary topology edit reuse, row
+incremental acquisition, or recursive separator solve.
+
+Algorithmic error diagnostic on the unscaled augmented system:
+H=A^T A >= D^2 ridge I by the explicit ridge rows. With unscaled
+dimensionless initializer u and exact regularized LS optimum u*,
+||D(u-u*)|| <= ||A^T(Au-b)||/(D ridge).
+Return initializer_error_bound_m (or None for nonfinite result).
+This is a real-arithmetic residual-to-regularized-solution bound
+evaluated in ordinary f64; not a machine-certified bound, not a
+physical uncertainty or a nonlinear constrained optimum bound.
+Measurement-only uncertainty and all promotion rules unchanged.
+
+```plantuml
+@startuml
+skinparam monochrome true
+rectangle "Accepted previous initializer / QR factors" as Old
+rectangle "Edited original observations / new sparse factors" as Edit
+rectangle "Exact interior CSR block comparison" as Eq
+rectangle "Reuse unchanged / factor changed blocks" as QR
+rectangle "New projected residual at retained separator" as R
+rectangle "Coupled separator correction + new interior readback" as S
+rectangle "Original geometry / holdout / normal / visibility gates" as G
+rectangle "Publish resident generation" as P
+Old --> Eq
+Edit --> Eq
+Eq --> QR
+QR --> R
+Old --> R : rescale old separator
+R --> S
+S --> G
+G --> P : only on success
+G ..> Old : refusal keeps previous
+@enduml
+```
+
+Executed 51 focused RGB/depth/photometric/regional tests in 9.54s
+(4 new + 47 previous) and 20 prior capture/acquisition tests in .83s;
+71 total. 20 random full-rank four-region operators, 100 edits
+(RHS, separator coefficients, interior coefficients, append/remove
+rows), warm vs cold and independent dense least squares, all
+agreement within 1e-10 absolute test tolerance. Reused Q object
+identity, distant interior changes and old solution exact readback
+controls. Cross-region support, rank and ownership refusal, invalid
+initial separator. Actual connected 144-vertex fixture edits first
+training pixel by .002px, 15/16 QR blocks reused, 1 rebuilt; 274
+separator iterations vs 328 cold edited. Initial 287 iterations;
+exact unchanged replay 0 separator iterations / 16 reused blocks.
+Single end-to-end samples initial .3834s, retained edit .3759s,
+cold edited .4122s, repeat .3251s; no robust runtime speedup claim.
+Peak displacement difference .16364962mm, far-edge max
+6.68535e-6mm, warm/cold max vertex discrepancy 1.23014e-10mm;
+heldout max .004000101px. Retained initializer relative stationarity
+5.89653e-18, real-arithmetic ridge diagnostic 5.04849e-9m.
+Original geometry/holdout gates pass; corrupted holdout and QR budget
+refuse with unchanged resident generation and snapshot. Active normal
+test retains nonlinear solve even when no new separator iterations.
+Visual correction map generated and inspected. Synthetic fixture only.
+Exact local/remote blobs regional_schur e24edc6e984ea4309e5218fd5be6bbf8b5c5fdd2,
+regional_capture 041a18e8ac3a23b753a20f351120a364ed18e744,
+direct_capture 53c1c8dce8cc682d5cb4bccc65dd7f8c0be787bd,
+test_retained_schur 517160b59b3ad4dab4a017b1d558e601de79b765.
+Isolated local harness, no complete installed suite, licensed assets,
+actual capture or Agda kernel. Existing square-root prior art
+Demmel et al. 2021 and LSQR Paige/Saunders 1982 retained.
+
+DASHI existing SeparatorGlueExact.SquareRootSchurExact adds scalar
+rational edited-equation and projected correction residual identities;
+FixedInteriorReuse is equality transport of a factor-validity premise.
+No claim matrix QR, positive ridge bound, floating implementation or
+kernel verified by these finite identities.
+
+Next: actual recursive separator hierarchy / preconditioning and
+demand-limited correction with an explicit full residual bound; avoid
+global CSR/UV/visibility acquisition under exact changed-support
+laws, not merely local QR counts. Condensed active constrained solve,
+whole-body runtime and memory, actual real atlas/calibrated RAW and
+lighting, independent personal morphology, ROM and manufacturing.
+No real-body promotion, SLR or CI.
