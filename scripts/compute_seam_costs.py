@@ -24,6 +24,8 @@ from smii.rom import (
     save_seam_cost_field,
 )
 from smii.seams import SeamCostReceipt
+from smii.seams.native_domain import require_native_carrier, valid_domain, native_count
+from smii.rom.basis_receipt import load_basis_receipt
 
 DEFAULT_WEIGHTS = {
     "w_P": 1.0,
@@ -44,15 +46,21 @@ def _sha256_file(path: Path) -> str:
 
 
 def _load_mesh(path: Path) -> tuple[np.ndarray, np.ndarray]:
-    payload = np.load(path, allow_pickle=True)
-    if "vertices" not in payload or "faces" not in payload:
-        raise KeyError("Mesh NPZ must contain 'vertices' and 'faces' arrays.")
-    vertices = np.asarray(payload["vertices"], dtype=float)
-    faces = np.asarray(payload["faces"], dtype=int)
+    with np.load(path, allow_pickle=False) as payload:
+        if "vertices" not in payload or "faces" not in payload:
+            raise KeyError("Mesh NPZ must contain 'vertices' and 'faces' arrays.")
+        vertices = np.asarray(payload["vertices"], dtype=float)
+        raw_faces = np.asarray(payload["faces"])
+    if raw_faces.dtype.kind not in "iu":
+        raise ValueError("Mesh incidence must contain integer indices.")
+    faces = raw_faces.astype(int, copy=False)
     if vertices.ndim != 2 or vertices.shape[1] != 3:
         raise ValueError("Mesh vertices must be shaped (N, 3).")
     if faces.ndim != 2 or faces.shape[1] != 3:
         raise ValueError("Mesh faces must be shaped (M, 3).")
+    if (not len(vertices) or not len(faces) or not np.isfinite(vertices).all()
+            or np.min(faces) < 0 or np.max(faces) >= len(vertices)):
+        raise ValueError("Invalid finite indexed mesh.")
     return vertices, faces
 
 
@@ -130,7 +138,8 @@ def compute_seam_costs(
     costs_path: Path,
     receipt_path: Path,
     correspondence_receipt_path: Path | None = None,
-    solve_domain: str = "A_v3240",
+    solve_domain: str | None = None,
+    basis_receipt_path: Path | None = None,
     weights: Mapping[str, float] | None = None,
     coverage_threshold: float = 0.99,
     uniformity_threshold: float = 0.95,
@@ -152,6 +161,14 @@ def compute_seam_costs(
         )
     if rom_receipt.fields_hash != _sha256_file(rom_fields_path):
         raise ValueError("ROM fields hash does not match ROMFieldReceipt.fields_hash.")
+
+    v2 = getattr(body_receipt, "schema_version", None) == "smii.body_carrier_receipt.v2"
+    if solve_domain is None:
+        solve_domain = body_receipt.topology_label if v2 else "A_v3240"
+    if not valid_domain(solve_domain):
+        raise ValueError("Unsupported solve domain")
+    if not v2 and solve_domain not in ("A_v3240", "A_v9384", "B_v9438"):
+        raise ValueError("New native solve domains require a governed v2 body receipt")
 
     correspondence_hash: str | None = None
     if solve_domain.startswith("B_"):
@@ -180,7 +197,27 @@ def compute_seam_costs(
             f"mesh={vertex_count}, receipt={rom_receipt.vertex_count}."
         )
 
-    fields = np.load(rom_fields_path)
+    if v2 and native_count(solve_domain) is not None:
+        require_native_carrier(
+            solve_domain, body_label=body_receipt.topology_label,
+            body_count=body_receipt.vertex_count, face_count=body_receipt.face_count,
+            mesh_count=vertex_count, mesh_faces=len(faces),
+            expected_hash=body_receipt.repaired_export_hash, actual_hash=_sha256_file(mesh_path),
+        )
+        if correspondence_receipt_path is not None:
+            raise ValueError("Native v2 solve must not substitute a correspondence receipt")
+        if basis_receipt_path is None:
+            raise ValueError("Native v2 solve requires --basis-receipt for body/ROM lineage")
+        basis = load_basis_receipt(basis_receipt_path)
+        if (basis.promotion != 1 or basis.basis_vertex_count != vertex_count
+                or basis.carrier_receipt_hash != _sha256_file(body_receipt_path)
+                or rom_receipt.basis_receipt_hash != _sha256_file(basis_receipt_path)
+                or not basis.basis_hash):
+            raise ValueError("Native body/basis/ROM lineage mismatch")
+        if rom_receipt.synthetic:
+            raise ValueError("Synthetic ROM is not admitted to the personal native seam route")
+
+    fields = np.load(rom_fields_path, allow_pickle=False)
     pressure = _field(fields, "pressure", vertex_count)
     shear = _field(fields, "shear", vertex_count)
     tension = _field(fields, "tension", vertex_count)
@@ -284,10 +321,11 @@ def parse_args(argv: Iterable[str] | None = None) -> argparse.Namespace:
         default=Path("outputs/rom/seam_cost_receipt.json"),
     )
     parser.add_argument("--correspondence-receipt", type=Path, default=None)
+    parser.add_argument("--basis-receipt", type=Path, default=None)
     parser.add_argument(
         "--solve-domain",
-        choices=("A_v3240", "A_v9384", "B_v9438"),
-        default="A_v3240",
+        default=None,
+        help="Native A_v<N> matching v2 body (default inferred), or legacy transfer domain.",
     )
     parser.add_argument(
         "--weights",
@@ -311,6 +349,7 @@ def main(argv: Iterable[str] | None = None) -> None:
         receipt_path=args.out_seam_cost_receipt,
         correspondence_receipt_path=args.correspondence_receipt,
         solve_domain=args.solve_domain,
+        basis_receipt_path=args.basis_receipt,
         weights=_load_weights(args.weights),
         coverage_threshold=args.coverage_threshold,
         uniformity_threshold=args.uniformity_threshold,
