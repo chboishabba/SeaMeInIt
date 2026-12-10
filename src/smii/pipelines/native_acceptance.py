@@ -84,7 +84,19 @@ def authorize_native_body(native,body_path,receipt_path,registered_transport=Non
             "registered_body_transport":registration}
 
 
-def _worker(case_path,root):
+def _check_expected_inputs(scope, body_path, receipt_path, archive, expected):
+    """Bind a reviewed trial to the existing trusted personal case."""
+    if expected is None:
+        return
+    if scope != "personal_asset":
+        raise ValueError("Reviewed trial requires personal_asset scope")
+    actual = (body_path, receipt_path, archive)
+    for path, digest, name in zip(actual, expected, ("body", "receipt", "archive")):
+        if path is None or _file_hash(path) != digest:
+            raise ValueError(f"Reviewed trial {name} bytes differ from selected case")
+
+
+def _worker(case_path,root,expected=None):
     phase="load_case"
     try:
         from smii.garment.full_suit_partition import FullSuitPartitioner,export_selected_pattern
@@ -121,6 +133,7 @@ def _worker(case_path,root):
         archive=Path(case["archive"]).resolve(strict=True)
         case["archive"]=archive
         archive_hash=_file_hash(archive)
+        _check_expected_inputs(scope, body_path, receipt_path, archive, expected)
         if case.get("manufacturing_policy") is None:
             raise ValueError("selected export requires explicit manufacturing policy")
         phase="native_readback"
@@ -188,17 +201,26 @@ def _worker(case_path,root):
         return 1
 
 
-def run_bounded(case_path,output_dir,*,timeout_s=90):
+def run_bounded(case_path,output_dir,*,timeout_s=90,expected=None):
     case=Path(case_path).resolve(strict=True)
     root=Path(output_dir).resolve()
     if type(timeout_s) is not int or timeout_s<1 or not case.is_file():
         raise ValueError("invalid bounded acceptance policy")
+    if expected is not None:
+        import re
+        if (not isinstance(expected, (tuple,list)) or len(expected)!=3
+                or any(not isinstance(h,str) or re.fullmatch(r"[0-9a-f]{64}",h) is None for h in expected)):
+            raise ValueError("Expected body, receipt and archive SHA256 values")
     root.mkdir(parents=True,exist_ok=False)
-    _checkpoint(root,"start",case_sha256=_file_hash(case),timeout_s=timeout_s)
+    _checkpoint(root,"start",case_sha256=_file_hash(case),timeout_s=timeout_s,
+                expected_trial_sha256=expected)
     started=time.monotonic()
     with (root/"run.log").open("w",encoding="utf-8") as log:
-        proc=subprocess.Popen([sys.executable,"-m","smii.pipelines.native_acceptance",
-                str(case),str(root),"--worker"],stdout=log,stderr=subprocess.STDOUT,
+        command=[sys.executable,"-m","smii.pipelines.native_acceptance",
+                 str(case),str(root),"--worker"]
+        if expected is not None:
+            command.extend(["--expected-trial-sha256",*expected])
+        proc=subprocess.Popen(command,stdout=log,stderr=subprocess.STDOUT,
                 start_new_session=(os.name=="posix"))
         try:
             code=proc.wait(timeout=timeout_s)
@@ -230,10 +252,11 @@ def main(argv=None):
     parser.add_argument("output",type=Path)
     parser.add_argument("--timeout-s",type=int,default=90)
     parser.add_argument("--worker",action="store_true",help=argparse.SUPPRESS)
+    parser.add_argument("--expected-trial-sha256",nargs=3,metavar=("BODY","RECEIPT","ARCHIVE"))
     args=parser.parse_args(argv)
     if args.worker:
-        return _worker(args.case,args.output)
-    return run_bounded(args.case,args.output,timeout_s=args.timeout_s)
+        return _worker(args.case,args.output,expected=args.expected_trial_sha256)
+    return run_bounded(args.case,args.output,timeout_s=args.timeout_s,expected=args.expected_trial_sha256)
 
 
 if __name__=="__main__":
