@@ -595,6 +595,11 @@ def solve_seams(
             f"mesh={vertices.shape[0]}, receipt={cost_receipt.vertex_count}."
         )
     cost_field = load_seam_cost_field(costs_path)
+    from smii.seams.native_domain import LEGACY_DOMAINS
+    bound_mesh = (cost_field.metadata or {}).get("source_mesh_sha256")
+    if (bound_mesh is not None and bound_mesh != _sha256_file(mesh_path)) or (
+            bound_mesh is None and cost_receipt.solve_domain not in LEGACY_DOMAINS):
+        raise ValueError("Seam-cost source mesh bytes do not match solver mesh.")
     edge_costs = np.asarray(cost_field.edge_costs, dtype=float)
     cost_edges = tuple(_normalize_edge(a, b) for a, b in cost_field.edges)
     if len(cost_edges) != int(cost_receipt.edge_count):
