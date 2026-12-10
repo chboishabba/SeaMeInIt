@@ -103,6 +103,7 @@ def emit_basis_receipt(
     receipt_path: Path,
     vertices: np.ndarray,
     basis: np.ndarray,
+    body_mesh_path: Path | None = None,
     construction_method: str,
     reconstruction_error_threshold_ratio: float = DEFAULT_RECONSTRUCTION_ERROR_THRESHOLD_RATIO,
 ) -> BasisReceipt:
@@ -113,6 +114,11 @@ def emit_basis_receipt(
             f"(status={body_receipt.promotion}). "
             f"Blocked by: {body_receipt.blocked_consumers}"
         )
+    if getattr(body_receipt, "schema_version", None) == "smii.body_carrier_receipt.v2":
+        if body_mesh_path is None or _sha256_file(body_mesh_path) != body_receipt.repaired_export_hash:
+            raise ValueError("Basis source is not the authorized final body bytes.")
+        if not np.array_equal(vertices, _load_vertices(body_mesh_path)):
+            raise ValueError("Basis input differs from ordered authorized body vertices.")
     if int(vertices.shape[0]) != int(body_receipt.vertex_count):
         raise ValueError(
             "Vertex count mismatch with BodyCarrierReceipt: "
@@ -195,6 +201,9 @@ def main() -> None:
                 f"Blocked by: {body_receipt.blocked_consumers}"
             )
 
+    if args.body_receipt is not None and getattr(body_receipt, "schema_version", None) == "smii.body_carrier_receipt.v2":
+        if _sha256_file(args.vertices) != body_receipt.repaired_export_hash:
+            raise ValueError("Basis source is not the authorized final body bytes.")
     vertices = _load_vertices(args.vertices)
     basis = generate_basis(vertices, harmonics=args.harmonics, components=args.components)
 
@@ -218,6 +227,7 @@ def main() -> None:
             receipt_path=receipt_path,
             vertices=vertices,
             basis=basis,
+            body_mesh_path=args.vertices,
             construction_method=meta["construction_method"],
             reconstruction_error_threshold_ratio=args.reconstruction_error_threshold_ratio,
         )
