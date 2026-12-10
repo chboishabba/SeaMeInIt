@@ -1152,6 +1152,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Optional SMPL-X parameter payload (JSON). Auto-resolves next to body when omitted.",
     )
+    parser.add_argument("--model-path", type=Path, default=None,
+                        help="Override the licensed model asset root used by the capture run.")
     parser.add_argument(
         "--fd-step", type=float, default=1e-3, help="Central difference step size (radians)."
     )
@@ -1326,7 +1328,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         raise ValueError("Body vertices must be shaped (N, 3).")
 
     parameter_payload = json.loads(params_path.read_text(encoding="utf-8"))
-    backend = SmplxPoseBackend(parameter_payload=parameter_payload, params_path=params_path)
+    backend = SmplxPoseBackend(parameter_payload=parameter_payload, params_path=params_path,
+                               model_path=args.model_path)
     layout = ParameterLayout.from_shapes(backend.parameter_shapes(), subset=args.joint_subset)
     if layout.total == 0:
         raise ValueError("No pose parameters selected; cannot compute finite differences.")
