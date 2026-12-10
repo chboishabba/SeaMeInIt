@@ -238,3 +238,61 @@ def test_compute_seam_costs_requires_promoted_correspondence_for_transfer(
 
     assert result.returncode != 0
     assert "CorrespondenceReceipt not promoted" in result.stderr
+
+
+def test_governed_native_domain_uses_exact_body_and_basis_chain(tmp_path):
+    # Software-only tetrahedron control, not anatomical or measured demand evidence.
+    from smii.meshing.body_carrier_v2_builder import build_body_carrier_receipt_v2
+    from smii.rom.basis_receipt import BasisReceipt
+    from smii.orchestrator.receipt_dag import read_receipt_dag
+
+    mesh = tmp_path / "body.npz"
+    fields = tmp_path / "rom_fields.npz"
+    body_path = tmp_path / "body_carrier_receipt.json"
+    basis_path = tmp_path / "basis_receipt.json"
+    rom_path = tmp_path / "rom_field_receipt.json"
+    costs = tmp_path / "costs.npz"
+    seam_path = tmp_path / "seam_cost_receipt.json"
+    _write_mesh(mesh)
+    _write_rom_fields(fields)
+    topo = {"vertex_count": 4, "face_count": 4}
+    build_body_carrier_receipt_v2(
+        source_hash="a"*64, raw_reprojection_hash="b"*64,
+        refined_pre_repair_hash="c"*64, repaired_export_hash=_sha256_file(mesh),
+        refinement_receipt_hash="d"*64, refinement_decision="abstain",
+        raw_topology=topo, refined_pre_repair_topology=topo, final_export_topology=topo,
+        topology_label="A_v4", final_geometry_finite=True, final_topology_valid=True,
+        final_landmark_residuals={}, final_skull_rigidity_residual=.1,
+        body_fit_confidence=.9, trust_level="high", severity="pass",
+    ).to_json(body_path)
+    BasisReceipt(carrier_receipt_hash=_sha256_file(body_path),
+        basis_vertex_count=4, basis_dimension=4, construction_method="test_identity",
+        reconstruction_error=0., promotion=1, blocked_consumers=[],
+        basis_hash="e"*64).to_json(basis_path)
+    _write_rom_receipt(rom_path, fields)
+    rom = json.loads(rom_path.read_text())
+    rom["basis_receipt_hash"] = _sha256_file(basis_path)
+    rom_path.write_text(json.dumps(rom))
+    args = ("--body-receipt", str(body_path), "--basis-receipt", str(basis_path),
+            "--rom-field-receipt", str(rom_path), "--rom-fields", str(fields),
+            "--mesh", str(mesh), "--out-costs", str(costs),
+            "--out-seam-cost-receipt", str(seam_path))
+    result = _run_compute(*args)
+    assert result.returncode == 0, result.stderr
+    emitted = json.loads(seam_path.read_text())
+    assert emitted["solve_domain"] == "A_v4" and emitted["promotion"] == 1
+    state = read_receipt_dag(tmp_path)
+    assert state.solve_domain == "A_v4" and state.is_solver_eligible()
+    assert state.hash_chain_valid()
+    assert not state.can_manufacture()
+    result = _run_compute(*args, "--solve-domain", "A_v3240")
+    assert result.returncode != 0 and "Native solve domain" in result.stderr
+    with np.load(mesh) as original:
+        v, f = original["vertices"], original["faces"]
+    np.savez(mesh, vertices=v+.01, faces=f)
+    result = _run_compute(*args)
+    assert result.returncode != 0 and "Native mesh bytes" in result.stderr
+    # Same original receipt links, but a requested domain override cannot bypass them.
+    import pytest
+    with pytest.raises(ValueError, match="differs from seam-cost"):
+        read_receipt_dag(tmp_path, solve_domain="A_v3240")
