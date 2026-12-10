@@ -10,6 +10,8 @@ lane history, but priority decisions should start here.
 
 ## Current State
 
+**2026-12-10 convergence priority:** [First personal capture and native ROM trial](personal_capture_trial_20261210.md). Freeze performance-only expansion until actual provider and physical product runs identify blockers. Existing governed reprojection, selected parameter handoff and native sampler trial are the first run path; no synthetic promotion or historical body authorization.
+
 **2026-12-07 artifact evidence:** the owner rejects the curated refined and
 repaired body as goblin morphology, including posterior-skull distortion.
 Historical receipt promotion does not override this rejection. See
