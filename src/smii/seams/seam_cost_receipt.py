@@ -14,7 +14,9 @@ DEFAULT_SEAM_COST_BLOCKED_CONSUMERS = (
     "panel_unwrap",
     "manufacturing",
 )
-SOLVE_DOMAINS = ("A_v3240", "A_v9384", "B_v9438")
+from .native_domain import LEGACY_DOMAINS, native_count, valid_domain
+
+SOLVE_DOMAINS = LEGACY_DOMAINS  # historical exported roster; native labels are open-ended
 
 __all__ = [
     "DEFAULT_SEAM_COST_BLOCKED_CONSUMERS",
@@ -235,10 +237,10 @@ class SeamCostReceipt:
                 ),
             )
         solve_domain = _coerce_str_value(self.solve_domain, "solve_domain")
-        if solve_domain not in SOLVE_DOMAINS:
+        if not valid_domain(solve_domain):
             raise ValueError(
                 "SeamCostReceipt field 'solve_domain' must be one of "
-                f"{', '.join(SOLVE_DOMAINS)}."
+                f"{', '.join(SOLVE_DOMAINS)} or a positive A_v<N> native domain."
             )
         object.__setattr__(self, "solve_domain", solve_domain)
         object.__setattr__(
@@ -246,6 +248,9 @@ class SeamCostReceipt:
             "vertex_count",
             _coerce_positive_int_value(self.vertex_count, "vertex_count"),
         )
+        if (solve_domain not in SOLVE_DOMAINS
+                and native_count(solve_domain) != self.vertex_count):
+            raise ValueError("Native solve domain vertex count mismatch.")
         object.__setattr__(
             self,
             "edge_count",
