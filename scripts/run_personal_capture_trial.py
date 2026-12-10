@@ -179,6 +179,30 @@ def native_rom(args):
     return 0 if same and unchanged else 1
 
 
+def garment(args):
+    root = args.capture.resolve(strict=True)
+    payload = read_json(root / "personal_native_params.json")
+    receipt, params, body, _, _ = inspect_capture(root, payload["gender"])
+    receipt_path = root / "body_carrier_receipt.json"
+    from smii.meshing import load_body_carrier_receipt_v2
+    load_body_carrier_receipt_v2(receipt_path)
+    if payload != params or receipt.get("body_decision") != "promote" or receipt.get("promotion") != 1:
+        raise ValueError("Selected body gate not admitted")
+    body_hash = sha(body)
+    if args.reviewed_body_sha256 != body_hash:
+        raise ValueError("Explicit reviewed final-body hash does not match current bytes")
+    archive = args.native_history.resolve(strict=True)
+    from smii.rom.native_history import read_native_history
+    native = read_native_history(archive)
+    if native["meta"]["provenance"].get("body_file_sha256") != body_hash:
+        raise ValueError("Native history belongs to another authorized body")
+    if native["meta"]["provenance"].get("params_hash") != sha(root / "personal_native_params.json"):
+        raise ValueError("Native history parameters differ from selected capture")
+    from smii.pipelines.native_acceptance import run_bounded
+    return run_bounded(args.case, args.output, timeout_s=args.timeout_s,
+                       expected=(body_hash, sha(receipt_path), sha(archive)))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -195,9 +219,16 @@ def main(argv=None):
     r.add_argument("--poses", type=Path, required=True)
     r.add_argument("--weights", type=Path, default=Path("data/rom/joint_weights.json"))
     r.add_argument("--pose-limit", type=int, default=4)
+    g = sub.add_parser("garment")
+    g.add_argument("--capture", type=Path, required=True)
+    g.add_argument("--reviewed-body-sha256", required=True)
+    g.add_argument("--native-history", type=Path, required=True)
+    g.add_argument("--case", type=Path, required=True, help="Trusted local physical case producer")
+    g.add_argument("--output", type=Path, required=True)
+    g.add_argument("--timeout-s", type=int, default=90)
     args = parser.parse_args(argv)
     try:
-        return capture(args) if args.command == "capture" else native_rom(args)
+        return {"capture": capture, "native-rom": native_rom, "garment": garment}[args.command](args)
     except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as exc:
         print(f"Trial stopped: {exc}", file=sys.stderr)
         return 2
