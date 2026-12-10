@@ -34,6 +34,7 @@ from smii.seams.metric_correction_receipt import (
     load_metric_correction_receipt,
 )
 from smii.seams.seam_cost_receipt import SeamCostReceipt, load_seam_cost_receipt
+from smii.seams.native_domain import native_count, native_domain_authorized
 from smii.seams.solver_promotion_receipt import (
     SolverPromotionReceipt,
     load_solver_promotion_receipt,
@@ -115,15 +116,30 @@ class ReceiptDagState:
     manufacturing_receipt: ManufacturingReceipt | None = None
     hash_chain_errors: tuple[str, ...] = ()
 
+    def native_solve_admitted(self) -> bool:
+        body, cost = self.body_receipt, self.seam_cost_receipt
+        return native_domain_authorized(
+            self.solve_domain, body_version=getattr(body, 'schema_version', None),
+            body_label=getattr(body, 'topology_label', None),
+            body_count=getattr(body, 'vertex_count', None), cost_count=getattr(cost, 'vertex_count', None))
+
     def is_solver_eligible(self) -> bool:
         """Return whether the state satisfies the solver promotion precondition."""
 
+        v2 = getattr(self.body_receipt, 'schema_version', None) == 'smii.body_carrier_receipt.v2'
+        if v2:
+            if not self.hash_chain_valid() or any(x is None for x in (self.body_receipt, self.basis_receipt, self.rom_field_receipt, self.seam_cost_receipt)):
+                return False
+            if self.solve_domain != self.seam_cost_receipt.solve_domain:
+                return False
+            if native_count(self.solve_domain) is not None and not self.native_solve_admitted():
+                return False
         return (
             self.body == 1
             and self.basis == 1
             and self.rom_field == 1
             and self.seam_cost == 1
-            and (self.correspondence == 1 or self.solve_domain == "A_v3240")
+            and (self.correspondence == 1 or self.native_solve_admitted())
         )
 
     def can_unwrap_panels(self) -> bool:
@@ -176,6 +192,18 @@ def read_receipt_dag(
     panel_unwrap_receipt = _load_panel_unwrap_receipt(root)
     manufacturing_receipt = _load_manufacturing_receipt(root)
 
+    v2 = getattr(body_receipt, 'schema_version', None) == 'smii.body_carrier_receipt.v2'
+    if v2 and seam_cost_receipt is not None:
+        if solve_domain is None:
+            solve_domain = seam_cost_receipt.solve_domain
+        elif solve_domain != seam_cost_receipt.solve_domain:
+            raise ValueError('Requested solve domain differs from seam-cost receipt')
+    native_admitted = native_domain_authorized(solve_domain,
+        body_version=getattr(body_receipt, 'schema_version', None),
+        body_label=getattr(body_receipt, 'topology_label', None),
+        body_count=getattr(body_receipt, 'vertex_count', None),
+        cost_count=getattr(seam_cost_receipt, 'vertex_count', None))
+
     promotions = {
         "body": _promotion_or_zero(body_receipt),
         "correspondence": _promotion_or_zero(correspondence_receipt),
@@ -211,7 +239,7 @@ def read_receipt_dag(
         metric_correction=promotions["metric_correction"],
         panel=promotions["panel"],
         manufacture=promotions["manufacture"],
-        first_blocker=_first_blocker(promotions, solve_domain),
+        first_blocker=_first_blocker(promotions, solve_domain, native_admitted=native_admitted),
         body_receipt=body_receipt,
         correspondence_receipt=correspondence_receipt,
         basis_receipt=basis_receipt,
@@ -363,6 +391,21 @@ def _hash_chain_errors(
     metric_correction_path = root / METRIC_CORRECTION_RECEIPT
     panel_path = root / PANEL_UNWRAP_RECEIPT
 
+    if getattr(body_receipt, "schema_version", None) == "smii.body_carrier_receipt.v2":
+        if basis_receipt is not None and basis_receipt.basis_vertex_count != body_receipt.vertex_count:
+            errors.append("basis vertex count differs from v2 body")
+        if rom_field_receipt is not None and rom_field_receipt.vertex_count != body_receipt.vertex_count:
+            errors.append("ROM vertex count differs from v2 body")
+        if seam_cost_receipt is not None and native_count(seam_cost_receipt.solve_domain) is not None:
+            if (not native_domain_authorized(seam_cost_receipt.solve_domain,
+                    body_version=body_receipt.schema_version, body_label=body_receipt.topology_label,
+                    body_count=body_receipt.vertex_count, cost_count=seam_cost_receipt.vertex_count)
+                    or seam_cost_receipt.correspondence_receipt_hash is not None):
+                errors.append("native solve domain does not match v2 body")
+            if basis_receipt is None or not basis_receipt.basis_hash or rom_field_receipt is None:
+                errors.append("native solve missing basis or ROM lineage")
+            elif rom_field_receipt.synthetic:
+                errors.append("synthetic ROM not admitted for v2 native solve")
     if body_receipt is not None and basis_receipt is not None:
         _check_receipt_link(
             errors,
@@ -557,9 +600,10 @@ def _promotion_or_manufacturing_override(
 def _first_blocker(
     promotions: dict[str, Promotion],
     solve_domain: str | None,
+    *, native_admitted: bool = False,
 ) -> str | None:
     for gate in _BLOCKER_ORDER:
-        if gate == "correspondence" and solve_domain == "A_v3240":
+        if gate == "correspondence" and native_admitted:
             continue
         if gate == "metric_correction":
             continue
