@@ -146,3 +146,35 @@ def test_capture_and_native_trial_command_handoff(tmp_path, monkeypatch):
     assert trial.main(["native-rom", "--capture", str(output), "--output", str(native_output),
                        "--reviewed-body-sha256", trial.sha(output / f"{trial.STEM}.npz"),
                        "--assets-root", str(source), "--poses", str(poses), "--weights", str(weights)]) == 0
+
+
+def test_garment_uses_reviewed_inputs_and_refuses_archive_substitution(tmp_path, monkeypatch):
+    root, _, _ = fixture(tmp_path / "fit", decision="promote")
+    body_hash = trial.sha(root / f"{trial.STEM}.npz")
+    archive = tmp_path / "history.npz"
+    archive.write_bytes(b"controlled history")
+    provenance = {"body_file_sha256": body_hash,
+                  "params_hash": trial.sha(root / "personal_native_params.json")}
+    calls = []
+    def bounded(case, output, *, timeout_s, expected):
+        calls.append((case, output, timeout_s, expected))
+        return 124
+    modules = {"smii.meshing": {"load_body_carrier_receipt_v2": lambda _: None},
+               "smii.rom.native_history": {"read_native_history": lambda _: {"meta": {"provenance": provenance}}},
+               "smii.pipelines.native_acceptance": {"run_bounded": bounded}}
+    for name, attrs in modules.items():
+        module = types.ModuleType(name)
+        module.__dict__.update(attrs)
+        monkeypatch.setitem(sys.modules, name, module)
+    for name in ("smii", "smii.rom", "smii.pipelines"):
+        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+    case = tmp_path / "case.py"; output = tmp_path / "garment"
+    args = ["garment", "--capture", str(root), "--native-history", str(archive),
+            "--reviewed-body-sha256", body_hash, "--case", str(case), "--output", str(output)]
+    assert trial.main(args) == 124
+    assert calls == [(case, output, 90, (body_hash, trial.sha(root / "body_carrier_receipt.json"), trial.sha(archive)))]
+    provenance["params_hash"] = "different"
+    assert trial.main(args) == 2
+    provenance["body_file_sha256"] = "different"
+    assert trial.main(args) == 2
+    assert len(calls) == 1
