@@ -311,10 +311,23 @@ def verify_receipt_dag(
                 )
 
     # Rule 3.3: Solve domain consistency
+    from smii.seams.native_domain import native_count, native_domain_authorized
     effective_domain = solve_domain
     if effective_domain is None and "seam_cost" in raw_payloads:
         effective_domain = str(raw_payloads["seam_cost"].get("solve_domain", ""))
-    if effective_domain and effective_domain != "A_v3240":
+    body = raw_payloads.get("body", {})
+    cost = raw_payloads.get("seam_cost", {})
+    v2 = body.get("schema_version") == "smii.body_carrier_receipt.v2"
+    native_admitted = native_domain_authorized(effective_domain,
+        body_version=body.get("schema_version"), body_label=body.get("topology_label"),
+        body_count=body.get("vertex_count"), cost_count=cost.get("vertex_count"))
+    if v2 and cost and effective_domain != cost.get("solve_domain"):
+        issues.append(VerificationIssue("AUTHORITY_DOMAIN_MISMATCH", "seam_cost",
+            "Requested domain differs from seam-cost receipt"))
+    if v2 and cost and native_count(effective_domain) is not None and not native_admitted:
+        issues.append(VerificationIssue("AUTHORITY_NATIVE_BODY_MISMATCH", "seam_cost",
+            "Native solve domain must match the actual governed body roster"))
+    if effective_domain and not native_admitted:
         if (
             "correspondence" not in raw_payloads
             or raw_payloads["correspondence"].get("promotion") != 1
