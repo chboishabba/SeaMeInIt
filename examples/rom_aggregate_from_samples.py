@@ -266,8 +266,12 @@ def _validate_basis_receipt_for_aggregation(
     *,
     basis_receipt_path: Path,
     basis,
+    basis_path: Path | None = None,
 ) -> None:
     basis_receipt = load_basis_receipt(basis_receipt_path)
+    if basis_receipt.basis_hash is not None:
+        if basis_path is None or _sha256_file(basis_path) != basis_receipt.basis_hash:
+            raise ValueError("Basis bytes do not match BasisReceipt.basis_hash.")
     if not can_consume_basis_receipt(basis_receipt, "rom_field_aggregation"):
         raise ValueError(
             "BasisReceipt not promoted "
@@ -320,6 +324,7 @@ def _main(args: argparse.Namespace) -> None:
         _validate_basis_receipt_for_aggregation(
             basis_receipt_path=args.basis_receipt,
             basis=basis,
+            basis_path=args.basis,
         )
     projector = KernelProjector(basis)
     gate = _maybe_gate(args.gate_manifest)
