@@ -110,3 +110,39 @@ def test_fresh_root_refusal(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("must not invoke capture"))
     assert trial.main(["capture", "--output", str(root), "--assets-root", str(root),
                        "--images", *regression["images_used"]]) == 2
+
+
+def test_capture_and_native_trial_command_handoff(tmp_path, monkeypatch):
+    import shutil
+    smii = types.ModuleType("smii"); meshing = types.ModuleType("smii.meshing")
+    meshing.load_body_carrier_receipt_v2 = lambda path: None
+    monkeypatch.setitem(sys.modules, "smii", smii); monkeypatch.setitem(sys.modules, "smii.meshing", meshing)
+    source, regression, _ = fixture(tmp_path / "source", decision="promote")
+    output = tmp_path / "output"
+    native_output = tmp_path / "native"
+    poses = tmp_path / "poses.json"; weights = tmp_path / "weights.json"
+    poses.write_text('{}'); weights.write_text('{}')
+    def fake(command, *, check):
+        assert check is True
+        if "smii.app" in command:
+            assert command[command.index("--fit-mode")+1] == "reprojection"
+            assert "--require-high-trust-detector" in command
+            for path in source.iterdir():
+                if path.suffix in (".npz", ".json") and path.name != "personal_native_params.json":
+                    shutil.copyfile(path, output / path.name)
+        else:
+            assert "smii.rom.sampler_real" in command and "--native-history-only" in command
+            assert command[command.index("--vertex-map")+1] == "error"
+            assert command[command.index("--model-path")+1] == str(source)
+            v, f = trial.read_mesh(output / f"{trial.STEM}.npz")
+            meta = {"schema": "smii.native_rom_history.v1", "promotion": 0,
+                    "provenance": {"params_hash": trial.sha(output / "personal_native_params.json"),
+                                   "body_file_sha256": trial.sha(output / f"{trial.STEM}.npz")}}
+            np.savez(native_output / "native_history.npz", neutral_vertices=v, native_faces=f,
+                     ordinal=np.array([0]), metadata_json=np.array(json.dumps(meta)))
+    monkeypatch.setattr(subprocess, "run", fake)
+    assert trial.main(["capture", "--output", str(output), "--assets-root", str(source),
+                       "--images", *regression["images_used"]]) == 0
+    assert trial.main(["native-rom", "--capture", str(output), "--output", str(native_output),
+                       "--reviewed-body-sha256", trial.sha(output / f"{trial.STEM}.npz"),
+                       "--assets-root", str(source), "--poses", str(poses), "--weights", str(weights)]) == 0
