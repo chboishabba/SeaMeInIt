@@ -348,3 +348,40 @@ def test_stream_refuses_singular_material_sample():
             samples=[PoseSample(pose_id="collapse", parameters=neutral, weight=1.)],
             layout=layout, weights=np.ones(3), fd_step=1e-3, epsilon=1e-6,
         )
+
+
+def test_native_smplx_facade_faces_and_joint_positions():
+    from types import SimpleNamespace
+    from smii.rom.sampler_real import SmplxPoseBackend
+
+    class ArrayTensor:
+        def __init__(self, data):
+            self.data = data
+        def detach(self):
+            return self
+        def cpu(self):
+            return self
+        def numpy(self):
+            return self.data
+
+    faces = np.array([[0, 1, 2]], dtype=np.int32)
+    joints = np.arange(22 * 3, dtype=float).reshape(1, 22, 3)
+    backend = SmplxPoseBackend.__new__(SmplxPoseBackend)
+    backend.scale = 2.
+    backend.model = SimpleNamespace(
+        model=SimpleNamespace(faces=faces),
+        set_parameters=lambda _: None,
+        vertices=lambda: ArrayTensor(np.zeros((1, 3, 3))),
+        joints=lambda: ArrayTensor(joints),
+    )
+    np.testing.assert_array_equal(backend.native_faces(), faces)
+    _, named = backend.evaluate_with_joints({})
+    # Same source indices as the image reprojection owner, not pose-vector offsets.
+    for name, index in (("left_hip", 1), ("left_shoulder", 16), ("right_wrist", 21)):
+        np.testing.assert_array_equal(named[name], 2*joints[0,index])
+
+
+def test_native_rom_model_root_arg():
+    args = parse_args(["--body", "body.npz", "--weights", "weights.json",
+                       "--model-path", "models/smplx", "--poses", "poses.json"])
+    assert str(args.model_path) == "models/smplx"
