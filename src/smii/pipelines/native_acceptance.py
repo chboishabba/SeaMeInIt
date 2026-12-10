@@ -88,6 +88,8 @@ def _check_expected_inputs(scope, body_path, receipt_path, archive, expected):
     """Bind a reviewed trial to the existing trusted personal case."""
     if expected is None:
         return
+    if len(expected) != 3:
+        raise ValueError("Expected body, receipt and archive SHA256 values")
     if scope != "personal_asset":
         raise ValueError("Reviewed trial requires personal_asset scope")
     actual = (body_path, receipt_path, archive)
@@ -141,6 +143,8 @@ def _worker(case_path,root,expected=None):
         native=read_native_history(archive)
         # Archive validation, not a claim of anatomical/clinical validity.
         authority={} if body_path is None else authorize_native_body(native,body_path,receipt_path,case.get("registered_transport"))
+        if expected is not None and (authority.get("authorized_body_sha256"), authority.get("body_receipt_sha256"), archive_hash)!=tuple(expected):
+            raise ValueError("Reviewed trial inputs changed before original authorization")
         if scope=="personal_asset" and native["meta"]["provenance"].get("body_file_sha256")!=authority["authorized_body_sha256"]:
             raise ValueError("native acquisition is not bound to original authorized body bytes")
         del native
@@ -162,9 +166,9 @@ def _worker(case_path,root,expected=None):
         selected=report["evaluation"]
         physical=selected["assembled_physics"]
         rows=physical["histories"]
-        expected=[(r["ordinal"],r["pose_id"],float(r["weight"])) for r in report["admitted_history_demand"]]
+        expected_history=[(r["ordinal"],r["pose_id"],float(r["weight"])) for r in report["admitted_history_demand"]]
         actual=[(r["ordinal"],r["pose_id"],float(r["weight"])) for r in rows]
-        if actual!=expected or not rows or any(not r["result"]["converged"] for r in rows):
+        if actual!=expected_history or not rows or any(not r["result"]["converged"] for r in rows):
             raise ValueError("selected history roster or original equilibrium not admitted")
         if "authorized_body_sha256" in authority and (_file_hash(body_path)!=authority["authorized_body_sha256"]
                           or _file_hash(receipt_path)!=authority["body_receipt_sha256"]):
@@ -182,6 +186,8 @@ def _worker(case_path,root,expected=None):
         if "authorized_body_sha256" in authority and (_file_hash(body_path)!=authority["authorized_body_sha256"]
                           or _file_hash(receipt_path)!=authority["body_receipt_sha256"]):
             raise ValueError("original body authorization changed during acceptance")
+        if _file_hash(archive)!=archive_hash:
+            raise ValueError("native archive changed during export")
         _checkpoint(root,"complete",scope=scope,archive_sha256=archive_hash,**authority,
             selected_material=report["selected_material_design"],
             selected_cut=report["selected_cut"],score_j=float(selected["score_j"]),
