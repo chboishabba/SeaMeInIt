@@ -422,15 +422,18 @@ class SmplxPoseBackend:
         vertices = self.model.vertices().detach().cpu().numpy()[0] * self.scale
         joints = self.model.joints().detach().cpu().numpy()[0] * self.scale
         joint_map: dict[str, np.ndarray] = {}
-        for idx, name in enumerate(SMPLX_BODY_JOINTS):
+        # SMPL-X output joint 0 is pelvis; the body_pose roster starts at 1.
+        for idx, name in enumerate(SMPLX_BODY_JOINTS, start=1):
             if idx < joints.shape[0]:
                 joint_map[name] = np.asarray(joints[idx], dtype=float)
         return np.asarray(vertices, dtype=float), joint_map
 
     def native_faces(self) -> np.ndarray | None:
-        raw = getattr(self.model, "faces", None)
+        # BodyModel is a facade; its provider owns the native incidence.
+        native = getattr(self.model, "model", self.model)
+        raw = getattr(native, "faces", None)
         if raw is None:
-            raw = getattr(self.model, "f", None)
+            raw = getattr(native, "f", None)
         if raw is None:
             return None
         faces = np.asarray(raw, dtype=np.int64)
