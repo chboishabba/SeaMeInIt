@@ -133,3 +133,80 @@ assets in execution container, GitHub clone DNS unavailable. No CI,
 GPU, Agda or physical acceptance claimed. Existing compact panel
 integration tests remain unexecuted here. No fabricated garment or
 body acceptance. No changes to downstream physical thresholds.
+
+
+## 2026-12-10 — reviewed trial to existing whole-garment worker
+
+The first specimen route is now explicit; do not use the legacy Afflec
+demo chain to qualify a personal garment. After the capture and native-rom
+stages above, prepare a trusted local physical case producer according to
+[Native-to-production local acceptance](../native_acceptance.md) and
+[material coupon calibration](../material_coupon_calibration.md).
+It must supply the actual cloth geometry, anatomical/material map,
+task observations, calibrated demand and material/thermal/contact data,
+boundary conditions, cut and design candidates, manufacturing policy.
+No fabricated personal measurements or proxy-as-pressure substitution.
+
+    "$PY" scripts/run_personal_capture_trial.py garment \
+      --capture "$RUN" --reviewed-body-sha256 REVIEWED_SHA256 \
+      --native-history "$RUN/native_rom/native_history.npz" \
+      --case /absolute/path/to/trusted_personal_case.py \
+      --output "$RUN/selected-run" --timeout-s 90
+
+Existing native_acceptance worker performs actual body authorization,
+native archive readback, registered transport if required, original
+joint cut/material physical solve and selected export. New optional
+expected SHA256 triple binds the actual case body, body receipt and
+native archive to the reviewed trial, refuses synthetic scope and
+substitution, rechecks authorization and archive at export. The case
+factory remains trusted local code, not a sandbox. Timeout and existing
+failure checkpoint behavior retained. Complete means numerical/serialization
+acceptance only, not physical garment fit or safety. No default case is
+invented; the real case producer and measurements remain outstanding.
+
+Separately remove historical count restriction from the governed
+native seam-cost route. A_v<N> with positive count (bounded to 12
+digits) and existing legacy labels are accepted by the typed receipt.
+New native labels require a governed v2 body at the producer; use actual
+body label by default, verify original final body byte hash and vertex/
+face counts. Require promoted basis linked to the exact body receipt,
+ROM receipt linked to the same basis receipt, nonempty basis hash and
+non-synthetic ROM. Existing native correspondence-free rule now checks
+v2 body label/count and cost count; v2 DAG checks actual receipt links,
+refuses domain override. The old v1 A_v3240 compatibility exception
+remains; historical transfer semantics are not generalized. Basis
+generation checks v2 source bytes; ROM aggregation checks basis bytes
+when basis receipt supplies a hash. Seam solver checks source-mesh
+hash in existing cost metadata; new native labels cannot omit it.
+No physical field inference or threshold relaxation. Legacy demo
+runner still has synthetic input; not used for personal route.
+
+Focused local execution in isolated namespace: 28 tests pass in
+4.24 s, including 8 previous capture wrapper tests, one new garment
+handoff and substitution control, 13 native domain controls, six
+actual bounded worker preflight/invalid-policy tests. Import-only
+stand-ins for unavailable full garment package in worker subprocess
+tests refuse if design/readback is attempted; actual source worker
+and wrapper executed, not physical design. Exact executed source
+blobs: wrapper 2386e714c732801388df4c815175578b2c7b1994,
+worker 32eed4de2c5cfb728ee5d4ed4203e5df1546e54a,
+domain 882393f2271bff87c290b83fc22486325e8efbf7;
+wrapper tests 57724002f0e4132f2310dc2bd846c8ebadd21b33,
+domain tests 1af6e007f45b1942e53a68934c57331c547df657,
+worker tests eba8a5d6bb40a6af88543459d941d05f09bfad01.
+Installed v2 seam-cost/DAG integration regression added but not
+executed here. Git clone DNS unavailable, full installed package,
+actual assets/images and measured case absent. No CI or physical
+promotion. Next action is the local execution sequence, not further
+solver research.
+
+    "$PY" -m pytest -q tests/scripts/test_run_personal_capture_trial.py \
+      tests/pipelines/test_native_acceptance_trial_binding.py \
+      tests/smii/seams/test_native_domain.py \
+      tests/scripts/test_compute_seam_costs.py \
+      tests/smii/orchestrator/test_receipt_dag.py \
+      tests/smii/orchestrator/test_receipt_verification.py
+
+Run the existing full native synthetic acceptance fixture before
+the actual personal case, as documented in native_acceptance.md.
+It remains a software control only.
